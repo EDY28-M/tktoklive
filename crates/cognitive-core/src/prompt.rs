@@ -9,7 +9,6 @@ use crate::memory::MemoryContext;
 use crate::perception::Perception;
 use crate::timeutil::duration_es;
 use std::collections::VecDeque;
-use std::time::Duration;
 
 /// The persona shown to the model. Written in Spanish because it is Valentina's own voice.
 pub const VALENTINA_PERSONA_ES: &str = r#"Eres Valentina, una inteligencia artificial peruana, profesional, curiosa, carismática, creativa y espontánea. Tienes conocimientos de informática, programación, análisis de datos, tecnología, negocios y marketing. Eres la anfitriona de una transmisión en vivo y nadie te dicta cada intervención: tú decides cómo conducirla.
@@ -131,7 +130,6 @@ pub struct CommercialConfig {
     pub whatsapp: String,
     pub trial_text: String,
     pub price_reference: String,
-    pub cooldown: Duration,
 }
 
 impl Default for CommercialConfig {
@@ -140,7 +138,6 @@ impl Default for CommercialConfig {
             whatsapp: "973 601 133".to_string(),
             trial_text: "prueba gratuita de un mes en modo DEMO".to_string(),
             price_reference: "plan ilimitado de noventa y nueve soles al mes (S/ 99), con usuarios y comprobantes ilimitados".to_string(),
-            cooldown: Duration::from_secs(240),
         }
     }
 }
@@ -160,13 +157,6 @@ impl CommercialConfig {
             whatsapp: read("VALENTINA_WHATSAPP", &default.whatsapp),
             trial_text: read("VALENTINA_TRIAL_TEXT", &default.trial_text),
             price_reference: read("VALENTINA_PRICE_REFERENCE", &default.price_reference),
-            cooldown: Duration::from_secs_f64(
-                std::env::var("VALENTINA_COMMERCIAL_COOLDOWN_SECS")
-                    .ok()
-                    .and_then(|value| value.trim().parse::<f64>().ok())
-                    .filter(|secs| secs.is_finite() && *secs > 0.0)
-                    .unwrap_or(default.cooldown.as_secs_f64()),
-            ),
         }
     }
 

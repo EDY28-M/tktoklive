@@ -17,6 +17,17 @@ The 3D page opens its **own** WebSocket session; it does not mirror the Live2D b
 
 For a disconnected status, confirm the upstream web service responds on port `12393`. Do not run this mode with an untrusted server bound to that port or expose the scope to a remote browser. On the 16 GB host, avoid testing a heavy local LLM at the same time as Blender and OBS.
 
+## Operator pages
+
+| Page | URL | Use |
+|---|---|---|
+| Live studio | http://127.0.0.1:7878/ | Only the face and the demo browser (the on-air view) |
+| Configuration | http://127.0.0.1:7878/config | Expressions, chat simulator, agent telemetry and live settings (provider, model, reasoning, voice, pacing) |
+| OBS stage | http://127.0.0.1:7878/stage | Browser source for OBS |
+
+Settings changed in `/config` are validated and persisted to `.valentina/config.json` (git-ignored) and apply
+without restarting the orchestrator; secrets stay in `.env`.
+
 ## Evaluate the brain
 
 The autonomous behaviour is validated in three layers:

@@ -12,9 +12,7 @@
 //! If the provider fails, the loop uses a verified contextual contingency for real questions and prefers silence
 //! otherwise; it never repeats adverts during an outage.
 
-use crate::llm::{
-    self, ChatTurn, LlmBackend, LlmParams, LlmUsage, ReasoningEffort, SentenceChunker,
-};
+use crate::llm::{self, ChatTurn, LlmParams, LlmUsage, ReasoningEffort, SentenceChunker};
 use crate::{finish_job, start_job, AppState, OperatingMode, TurnKind};
 use cognitive_core::decision::{
     Capability, Decision, DecisionSource, FrameParser, Mood, OfferIntent,
@@ -942,7 +940,7 @@ async fn run_agent_turn(state: Arc<Mutex<AppState>>, request: TurnRequest) {
         info!("Operator asked for an immediate decision");
     }
 
-    let (backend, system, perception, prompt, recalled_facts) = {
+    let (backend, system, perception, prompt, recalled_facts, reasoning) = {
         let mut guard = state.lock().await;
         if guard.job_seq != request.job {
             return;
@@ -965,7 +963,15 @@ async fn run_agent_turn(state: Arc<Mutex<AppState>>, request: TurnRequest) {
         let prompt = build_decision_prompt(&perception, &memory_ctx, &recent);
         let recalled_facts: Vec<&'static str> =
             memory_ctx.facts.iter().map(|fact| fact.id).collect();
-        (backend, system, perception, prompt, recalled_facts)
+        let reasoning = guard.reasoning;
+        (
+            backend,
+            system,
+            perception,
+            prompt,
+            recalled_facts,
+            reasoning,
+        )
     };
 
     let Some(backend) = backend else {
@@ -1005,7 +1011,7 @@ async fn run_agent_turn(state: Arc<Mutex<AppState>>, request: TurnRequest) {
         .as_ref()
         .is_some_and(|item| is_complex_question(&item.raw_question));
     let params = LlmParams {
-        effort: ReasoningEffort::for_decision(complex, LlmBackend::reasoning_override()),
+        effort: ReasoningEffort::for_decision(complex, reasoning),
         temperature: profile.temperature,
         ..if complex {
             LlmParams::deep()
@@ -1563,7 +1569,7 @@ async fn contingency_turn(
             && perception
                 .secs_since_last_turn
                 .is_none_or(|secs| secs > 150)
-            && guard.agent.commercial.cooldown.as_secs() > 60
+            && guard.agent.scheduler.config().commercial_cooldown.as_secs() > 60
     };
     if allow_line {
         let (cue, delay) = {

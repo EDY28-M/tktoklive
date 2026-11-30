@@ -214,6 +214,12 @@ impl CognitiveScheduler {
         &self.cfg
     }
 
+    /// Replaces the pacing configuration live (operator settings page). Timers already scheduled keep their instant;
+    /// the next decision uses the new values.
+    pub fn set_config(&mut self, cfg: SchedulerConfig) {
+        self.cfg = cfg;
+    }
+
     pub fn consecutive_interventions(&self) -> u32 {
         self.consecutive
     }

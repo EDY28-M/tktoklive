@@ -21,7 +21,8 @@ every turn and the orchestrator only executes the technical side (voice, visemes
 
    | Page | URL | Use |
    |---|---|---|
-   | Control dashboard | http://127.0.0.1:7878/ | Chat simulator, modes, expressions, agent intelligence, demo screen |
+   | Live studio | http://127.0.0.1:7878/ | Only what the audience sees: the 3D presenter (9:16) and the billing-system browser |
+   | Configuration | http://127.0.0.1:7878/config | Everything else: expressions, chat simulator, agent intelligence, runtime settings |
    | OBS stage | http://127.0.0.1:7878/stage | Browser source for OBS (`?frame=portrait`, `?chroma=1`, `?nosub=1`) |
 
 Browsers only play audio after a first click on the page. OBS browser sources play without it.
@@ -207,17 +208,42 @@ moderated/dropped comments, no private data, no analytics identifiers.
   navigation, no code execution, no browser control.
 - The internal decision protocol, persona and instructions are never spoken or revealed.
 
-## Dashboard of intelligence
+## Operator console
 
-The control center adds an **Inteligencia del Agente** panel with operational metadata only (never private reasoning):
+The operator UI is split in two pages:
 
-intent, active topic, selected action, expression, recognized users, recalled memory (items/people/episodes), next
-evaluation countdown, LLM latency and first-token time, token usage, detected repetitions, last commercial mention,
-provider state (including the last error), internal functional state (curiosity, fatigue, detected commercial interest),
-silence reason and the model's short operator note.
+- **Live studio** (`/`): only the 3D presenter and the demo browser the audience sees. It shows the current expression,
+  scene, route, live subtitle and operating mode; no controls.
+- **Configuration** (`/config`): everything else — expression presets, chat simulator, **Inteligencia del Agente**
+  telemetry, session stats, on-screen module commands and the runtime settings form.
+
+### Inteligencia del Agente panel
+
+Operational metadata only (never the model's private reasoning): intent, active topic, selected action, expression,
+recognized users, recalled memory (items/people/episodes), next-evaluation countdown, LLM latency and first-token
+time, token usage, detected repetitions, last commercial mention, provider state (including the last error), internal
+functional state (curiosity, fatigue, detected commercial interest), silence reason and the model's short operator
+note.
 
 Operator controls: modes `automático` / `manual` / `pausado`, **Siguiente turno** (force one decision), **Cancelar
-acción** (supersede audio and stop the current action), expression previews, demo module navigation and the ERP iframe.
+acción** (supersede audio and stop the current action), expression previews and on-screen module commands.
+
+### Runtime settings
+
+The configuration page edits the values an operator needs live; the server validates every value again, persists it
+atomically to `.valentina/config.json` and applies it without restarting:
+
+| Group | Values |
+|---|---|
+| Brain | provider (`opencode`, `anthropic`, `ollama`, `rules`), model, reasoning effort (`auto`/`low`/`medium`/`high`) |
+| Voice | Deepgram model, speed (0.5–1.5, default 0.8), expressivity (−2…2, default 0) |
+| Pacing | commercial cooldown, minimum/maximum silence, consecutive-intervention cap, hold after a silence |
+| Limits | LLM calls per minute, hourly token budget |
+
+Voice changes apply to the next synthesized sentence and brain/pacing changes to the next decision. Credentials are
+never exposed: the page only shows whether each provider has a key, and a keyed provider without credentials cannot be
+selected. **Restaurar valores** deletes the overrides and returns to the environment defaults. A restart is required
+only to pick up a new binary/build, not to apply settings.
 
 ### HTTP API
 
@@ -231,6 +257,9 @@ acción** (supersede audio and stop the current action), expression previews, de
 | GET | `/api/state` | Last packet + live agent telemetry |
 | GET | `/api/events` | SSE: turn packets, audio chunks, `kind:"agent"` telemetry |
 | GET | `/api/memory` | Bounded memory summary (users, pending threads, episodes) |
+| GET | `/api/config` | Effective configuration, available providers and credential presence (never the secrets) |
+| POST | `/api/config` | Partial runtime update (validated + persisted); `{"reset": true}` returns to the environment defaults |
+| POST | `/api/route` | Operator forces an authorized demo route (same whitelist as the model) |
 
 ### SSE events
 
@@ -239,6 +268,7 @@ acción** (supersede audio and stop the current action), expression previews, de
 | Turn packet | `turn_id`, `streaming`, `cue`, `active_expression`, `active_route`, `stats`, `agent` | A turn starts; sets expression, gesture, demo screen and shows the decision |
 | `kind:"audio_chunk"` | `turn_id`, `seq`, `sample_rate`, `pcm_base64`, `frames`, `final`, `subtitle?` | Audio + visemes; `final` marks the end |
 | `kind:"agent"` | `agent` telemetry | Decision/state update (also emitted for silences) |
+| `kind:"route"` | `route` | Operator changed the demo module; the live studio switches its browser |
 
 ## Voice and lip-sync
 
@@ -273,7 +303,9 @@ Unchanged from the previous architecture (TTS, streaming, viseme analysis, avata
 
 ## Configuration
 
-All variables live in `.env` (git-ignored); `.env.example` documents every one.
+All variables live in `.env` (git-ignored); `.env.example` documents every one. Operator changes made in
+`/config` are stored separately in `.valentina/config.json` (atomic write, git-ignored, optional
+`VALENTINA_SETTINGS_PATH`); missing values inherit `.env` and secrets never leave `.env`.
 
 | Variable | Purpose |
 |---|---|
@@ -311,8 +343,8 @@ node --test web/test/*.test.mjs
 
 | Suite | Result |
 |---|---|
-| `cargo test --workspace` | **83 passed, 0 failed** — 33 cognitive-core unit, 16 live-scenario integrations, 20 orchestrator (LLM/audio/HTTP/agent), 5 commercial-brain, 2 director-protocol, 7 viseme-engine |
-| `node --test web/test/*.test.mjs` | **24 passed, 2 failed** — the two failures are the pre-existing avatar face-geometry tests (`the rounded O…`, `the eye overlays…`), identical before this work and unrelated to the brain |
+| `cargo test --workspace` | **91 passed, 0 failed** — 33 cognitive-core unit, 16 live-scenario integrations, 28 orchestrator (LLM/audio/HTTP/agent/settings), 5 commercial-brain, 2 director-protocol, 7 viseme-engine |
+| `node --test web/test/*.test.mjs` | **29 passed, 2 failed** — the two failures are the pre-existing avatar face-geometry tests (`the rounded O…`, `the eye overlays…`), identical before this work and unrelated to the brain |
 | `cargo clippy --workspace --all-targets` | no warnings |
 | `cargo fmt --all -- --check` | workspace formatted (`rustfmt`) |
 
@@ -445,7 +477,9 @@ Tokens: ~9.7k per decision (cached system prompt + perception + response).
 | Moderation, comment queue, contingency answers | `crates/commercial-brain/src/lib.rs` |
 | Offline conversation evaluator | `crates/orchestrator/src/bin/transcript_eval.rs` |
 | Evaluation scenarios | `tests/eval/*.json` |
-| Dashboard panel and formatting | `web/js/agent-panel.js`, `web/js/control-center.js`, `web/index.html` |
+| Live studio page | `web/index.html`, `web/js/main-page.js` |
+| Configuration page, settings form and agent panel | `web/config.html`, `web/js/config-page.js`, `web/js/config-form.js`, `web/js/agent-panel.js` |
+| Runtime settings persistence | `crates/orchestrator/src/settings.rs` |
 | Knowledge base | `knowledge/*.md` |
 
 ## Known limits and risks

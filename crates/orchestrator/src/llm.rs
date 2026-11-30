@@ -168,18 +168,35 @@ impl LlmBackend {
     /// `LLM_PROVIDER=opencode|anthropic|ollama|rules`. A provider whose key is missing falls back to the local Ollama
     /// model; unset picks the first configured of OpenCode, Anthropic, Ollama. `rules` keeps the scripted contingencies.
     pub fn from_env() -> Option<Self> {
+        Self::from_env_with(None, None)
+    }
+
+    /// Same selection, but with operator overrides from the settings page (they win over the environment).
+    pub fn from_env_with(
+        provider_override: Option<&str>,
+        model_override: Option<&str>,
+    ) -> Option<Self> {
         let var = |k: &str| {
             env::var(k)
                 .ok()
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())
         };
-        let provider = var("LLM_PROVIDER").unwrap_or_default().to_ascii_lowercase();
+        let provider = provider_override
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| var("LLM_PROVIDER").unwrap_or_default().to_ascii_lowercase());
+        let model_for = |env_key: &str, default: &str| {
+            model_override
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| var(env_key).unwrap_or_else(|| default.to_string()))
+        };
         let opencode = || {
             var("OPENCODE_API_KEY").map(|api_key| LlmBackend::OpenAiCompatible {
                 base_url: var("OPENCODE_BASE_URL").unwrap_or_else(|| DEFAULT_OPENCODE_URL.into()),
                 api_key,
-                model: var("OPENCODE_MODEL").unwrap_or_else(|| DEFAULT_OPENCODE_MODEL.into()),
+                model: model_for("OPENCODE_MODEL", DEFAULT_OPENCODE_MODEL),
                 // OpenCode Go asks for one stable session header per conversation: one per live session here
                 session: format!(
                     "valentina-live-{}-{}",
@@ -191,12 +208,12 @@ impl LlmBackend {
         let anthropic = || {
             var("ANTHROPIC_API_KEY").map(|api_key| LlmBackend::Anthropic {
                 api_key,
-                model: var("LLM_MODEL").unwrap_or_else(|| DEFAULT_ANTHROPIC_MODEL.into()),
+                model: model_for("LLM_MODEL", DEFAULT_ANTHROPIC_MODEL),
             })
         };
         let ollama = || LlmBackend::Ollama {
             base_url: var("OLLAMA_URL").unwrap_or_else(|| DEFAULT_OLLAMA_URL.into()),
-            model: var("OLLAMA_MODEL").unwrap_or_else(|| DEFAULT_OLLAMA_MODEL.into()),
+            model: model_for("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL),
         };
         match provider.as_str() {
             "rules" | "none" => None,
@@ -205,6 +222,45 @@ impl LlmBackend {
             "anthropic" => Some(anthropic().unwrap_or_else(ollama)),
             _ => Some(opencode().or_else(anthropic).unwrap_or_else(ollama)),
         }
+    }
+
+    /// Providers available to the operator and whether their credentials/endpoint are usable.
+    pub fn provider_statuses() -> Vec<(&'static str, bool)> {
+        let present = |key: &str| env::var(key).is_ok_and(|value| !value.trim().is_empty());
+        vec![
+            ("opencode", present("OPENCODE_API_KEY")),
+            ("anthropic", present("ANTHROPIC_API_KEY")),
+            ("ollama", true),
+            ("rules", true),
+        ]
+    }
+
+    /// Whether the provider can actually run (key present for keyed providers; `ollama`/`rules` always can).
+    pub fn provider_configured(name: &str) -> bool {
+        match name {
+            "ollama" | "rules" => true,
+            other => Self::provider_statuses()
+                .into_iter()
+                .find(|(provider, _)| *provider == other)
+                .is_some_and(|(_, configured)| configured),
+        }
+    }
+
+    /// Default model of every provider (so the settings page can suggest it).
+    pub fn provider_models() -> Vec<(&'static str, String)> {
+        let var = |key: &str, default: &str| {
+            env::var(key)
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| default.to_string())
+        };
+        vec![
+            ("opencode", var("OPENCODE_MODEL", DEFAULT_OPENCODE_MODEL)),
+            ("anthropic", var("LLM_MODEL", DEFAULT_ANTHROPIC_MODEL)),
+            ("ollama", var("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL)),
+            ("rules", String::new()),
+        ]
     }
 
     pub fn label(&self) -> String {

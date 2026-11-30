@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Valentina Studio — Broadcast Control Center</title>
+  <title>Valentina Live — Estudio</title>
   <link rel="stylesheet" href="/css/studio.css" />
   <script type="importmap">
     {
@@ -13,52 +13,30 @@
     }
   </script>
 </head>
-<body>
+<body class="live-page">
+  <!-- Live studio: only what the audience sees (the 3D presenter and the demo screen). -->
   <header class="studio-topbar">
     <div class="topbar-left">
       <span class="tally-pill"><span class="tally-dot"></span> ON AIR</span>
       <h1 class="brand-title">Valentina Studio</h1>
-      <span class="voice-spec" id="voice-spec">flux-valentina-es · 0.6x · Exp -1</span>
+      <span class="voice-spec" id="voice-spec">flux-valentina-es</span>
+      <span class="mode-badge" id="live-mode-badge">Automático</span>
     </div>
 
     <div class="topbar-actions">
-      <div class="mode-switch" role="group" aria-label="Modo operativo">
-        <button class="mode-btn is-active" data-mode="automatic" type="button">Automático</button>
-        <button class="mode-btn" data-mode="manual" type="button">Manual</button>
-        <button class="mode-btn" data-mode="paused" type="button">Pausado</button>
-      </div>
-
-      <button class="btn btn-primary" id="btn-next-turn" type="button">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-        Siguiente turno
-      </button>
-
-      <button class="btn btn-danger" id="btn-cancel-action" type="button" title="Cancela la intervención actual y deja a Valentina en silencio">
-        Cancelar acción
-      </button>
-
-      <a class="btn" href="/api/memory" target="_blank" rel="noopener">Memoria del agente</a>
-      <a class="btn" href="/stage" target="_blank" rel="noopener">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
-        Señal OBS 9:16
-      </a>
-      <a class="btn" href="/stage?source=vtuber&amp;frame=wide" target="_blank" rel="noopener">VTuber 3D</a>
+      <a class="btn" href="/config">⚙ Configuración</a>
+      <a class="btn" href="/stage" target="_blank" rel="noopener">Señal OBS 9:16</a>
     </div>
   </header>
 
-  <main class="studio-workspace">
-    <!-- Column 1: Exact 9:16 Live 3D Valentina Stage -->
-    <section class="stage-col" aria-label="Escenario 3D Valentina 9:16">
+  <main class="live-workspace">
+    <section class="live-stage-col" aria-label="Valentina en vivo">
       <div class="stage-frame-9x16">
         <canvas id="avatar-canvas"></canvas>
 
         <div class="stage-hud-top">
           <span class="stage-tag" id="arkit-ready-badge">Presentadora IA</span>
-          <div class="framing-pills" role="group" aria-label="Encuadre de cámara">
-            <button class="framing-btn is-active" data-frame="medium" type="button">Medio</button>
-            <button class="framing-btn" data-frame="closeup" type="button">Retrato</button>
-            <button class="framing-btn" data-frame="wide" type="button">Amplio</button>
-          </div>
+          <span class="stage-tag stage-expression" id="live-expression">carismatica</span>
         </div>
 
         <div class="stage-hud-bottom">
@@ -66,172 +44,20 @@
             <span id="active-scene-label">presenter · discovery</span>
             <span class="scene-route" id="active-route-badge">net.localhost:8080/dashboard</span>
           </div>
-          <div class="speech-subtitle" id="speech-subtitle">
-            Conectando con Deepgram Flux (flux-valentina-es)...
-          </div>
+          <div class="speech-subtitle" id="speech-subtitle">Conectando con Valentina…</div>
         </div>
       </div>
     </section>
 
-    <!-- Column 2: Director Console (Expressions, Live Chat, Telemetry) -->
-    <section class="director-col" aria-label="Consola del Director">
-      <div class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title">Expresiones de Valentina (6 estados)</h2>
-          <label class="toggle-label">
-            <input id="speak-on-expr-toggle" type="checkbox" />
-            Hablar al cambiar
-          </label>
-        </div>
-
-        <div class="expr-grid">
-          <button class="expr-btn" data-expr="alegre" type="button">
-            <span class="expr-name">Alegre</span>
-            <span class="expr-sub">Entusiasta · saludo</span>
-          </button>
-          <button class="expr-btn" data-expr="pensativa" type="button">
-            <span class="expr-name">Pensativa</span>
-            <span class="expr-sub">Analítica · lentes</span>
-          </button>
-          <button class="expr-btn" data-expr="sorprendida" type="button">
-            <span class="expr-name">Sorprendida</span>
-            <span class="expr-sub">Asombrada · rebote</span>
-          </button>
-          <button class="expr-btn" data-expr="confiada" type="button">
-            <span class="expr-name">Confiada</span>
-            <span class="expr-sub">Determinada · firme</span>
-          </button>
-          <button class="expr-btn" data-expr="preocupada" type="button">
-            <span class="expr-name">Preocupada</span>
-            <span class="expr-sub">Empática · atención</span>
-          </button>
-          <button class="expr-btn is-active" data-expr="carismatica" type="button">
-            <span class="expr-name">Carismática</span>
-            <span class="expr-sub">Animada · presenta</span>
-          </button>
-        </div>
-      </div>
-
-      <div class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title">Simulador de Comentarios TikTok LIVE</h2>
-        </div>
-
-        <form class="chat-form" id="chat-form">
-          <input class="input-field" id="chat-user" type="text" value="Carlos" aria-label="Usuario TikTok" placeholder="Usuario" />
-          <input class="input-field" id="chat-text" type="text" aria-label="Pregunta del espectador" placeholder="Pregunta del espectador (ej. Tengo ferretería y uso Excel)..." />
-          <button class="btn btn-primary" type="submit">Enviar</button>
-        </form>
-
-        <div class="chat-status" id="chat-status">La respuesta se transmite en vivo por SSE; el agente decide qué hacer con cada comentario.</div>
-
-        <div class="chips-wrap">
-          <button class="chip-btn" type="button" data-user="Carlos" data-question="Tengo una ferretería y manejo todo en Excel, ¿cómo paso mis 2000 productos?">Ferretería + Excel</button>
-          <button class="chip-btn" type="button" data-user="Dra. Elena" data-question="Tengo una farmacia, ¿controla lotes y fechas de vencimiento?">Farmacia + Lotes</button>
-          <button class="chip-btn" type="button" data-user="Marco" data-question="Tengo un restaurante MYPE, ¿tiene el IGV de 10.5% y comandas?">Restaurante 10.5%</button>
-          <button class="chip-btn" type="button" data-user="Lucía" data-question="¿Tienen módulo para hoteles con recepción por pisos?">Hoteles</button>
-          <button class="chip-btn" type="button" data-user="Jorge" data-question="¿Genera SIRE RVIE/RCE y exporta a CONCAR?">SIRE + CONCAR</button>
-          <button class="chip-btn" type="button" data-user="TransSur" data-question="¿Emite Guías de Remisión GRE y controla detracciones SPOT?">GRE + Tesorería</button>
-        </div>
-      </div>
-
-      <div class="panel agent-panel">
-        <div class="panel-head">
-          <h2 class="panel-title">Inteligencia del Agente</h2>
-          <span class="agent-badge is-muted" id="agent-provider-badge">sin datos</span>
-        </div>
-
-        <div class="agent-topline">
-          <div class="agent-cell">
-            <span class="agent-label">Intención</span>
-            <span class="agent-value" id="agent-intent">—</span>
-          </div>
-          <div class="agent-cell">
-            <span class="agent-label">Tema activo</span>
-            <span class="agent-value" id="agent-topic">—</span>
-          </div>
-          <div class="agent-cell">
-            <span class="agent-label">Live</span>
-            <span class="agent-value" id="agent-live">—</span>
-          </div>
-        </div>
-
-        <div class="agent-grid" id="agent-rows" aria-live="polite"></div>
-      </div>
-
-      <div class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title">Telemetría ARKit 52 y Sesión</h2>
-        </div>
-
-        <div class="stats-strip">
-          <div class="stat-cell">
-            <div class="stat-label">Respondidas</div>
-            <div class="stat-num" id="kpi-questions">0</div>
-          </div>
-          <div class="stat-cell">
-            <div class="stat-label">Educativos</div>
-            <div class="stat-num" id="kpi-idle">0</div>
-          </div>
-          <div class="stat-cell">
-            <div class="stat-label">Leads DEMO</div>
-            <div class="stat-num" id="kpi-leads">0</div>
-          </div>
-        </div>
-
-        <div class="meters-grid">
-          <div class="meter-box">
-            <div class="meter-name">jawOpen</div>
-            <div class="meter-track"><div class="meter-fill" id="bar-jaw"></div></div>
-          </div>
-          <div class="meter-box">
-            <div class="meter-name">funnel</div>
-            <div class="meter-track"><div class="meter-fill" id="bar-funnel"></div></div>
-          </div>
-          <div class="meter-box">
-            <div class="meter-name">pucker</div>
-            <div class="meter-track"><div class="meter-fill" id="bar-pucker"></div></div>
-          </div>
-          <div class="meter-box">
-            <div class="meter-name">smile</div>
-            <div class="meter-track"><div class="meter-fill" id="bar-smile"></div></div>
-          </div>
-          <div class="meter-box">
-            <div class="meter-name">blink</div>
-            <div class="meter-track"><div class="meter-fill" id="bar-blink"></div></div>
-          </div>
-        </div>
-
-        <details class="raw-cue-details">
-          <summary>Ver DirectorCue JSON</summary>
-          <pre class="raw-cue-pre" id="director-json"></pre>
-        </details>
-      </div>
-    </section>
-
-    <!-- Column 3: Live Facturador PRO 4 ERP Monitor -->
-    <section class="erp-col" aria-label="Monitor Facturador PRO 4">
-      <div class="erp-header">
-        <div class="erp-url-pill" id="erp-url-pill">http://net.localhost:8080/dashboard</div>
+    <section class="live-browser-col" aria-label="Sistema mostrado en vivo">
+      <div class="live-browser-head">
+        <span class="erp-url-pill" id="erp-url-pill">http://net.localhost:8080/dashboard</span>
         <a class="btn" id="open-erp-tab" href="http://net.localhost:8080/dashboard" target="_blank" rel="noopener">Abrir portal ↗</a>
       </div>
-
-      <div class="erp-quick-nav">
-        <button class="erp-nav-btn is-active" type="button" data-route="/dashboard">Dashboard</button>
-        <button class="erp-nav-btn" type="button" data-route="/documents/create">Facturar</button>
-        <button class="erp-nav-btn" type="button" data-route="/pos">POS</button>
-        <button class="erp-nav-btn" type="button" data-route="/items">Productos</button>
-        <button class="erp-nav-btn" type="button" data-route="/reports/kardex">Kardex</button>
-        <button class="erp-nav-btn" type="button" data-route="/treasury">Tesorería</button>
-        <button class="erp-nav-btn" type="button" data-route="/reports/sire/rvie">SIRE</button>
-        <button class="erp-nav-btn" type="button" data-route="/dispatches">GRE</button>
-        <button class="erp-nav-btn" type="button" data-route="/hotels/reception">Hoteles</button>
-      </div>
-
-      <iframe class="erp-iframe" id="erp-live-frame" src="http://net.localhost:8080/dashboard" title="Facturador PRO 4 Demo"></iframe>
+      <iframe class="erp-iframe" id="erp-live-frame" src="http://net.localhost:8080/dashboard" title="Facturador PRO 4 — demo"></iframe>
     </section>
   </main>
 
-  <script type="module" src="/js/control-center.js"></script>
+  <script type="module" src="/js/main-page.js"></script>
 </body>
 </html>

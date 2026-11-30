@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Valentina · Configuración</title>
+  <link rel="stylesheet" href="/css/studio.css" />
+</head>
+<body>
+  <!-- Operator controls: expressions, chat simulator, agent telemetry and runtime settings. -->
+  <header class="studio-topbar">
+    <div class="topbar-left">
+      <a class="btn" href="/">← En vivo</a>
+      <h1 class="brand-title">Valentina · Configuración</h1>
+      <span class="voice-spec" id="voice-spec">—</span>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="mode-switch" role="group" aria-label="Modo operativo">
+        <button class="mode-btn is-active" data-mode="automatic" type="button">Automático</button>
+        <button class="mode-btn" data-mode="manual" type="button">Manual</button>
+        <button class="mode-btn" data-mode="paused" type="button">Pausado</button>
+      </div>
+      <button class="btn btn-primary" id="btn-next-turn" type="button">Siguiente turno</button>
+      <button class="btn btn-danger" id="btn-cancel-action" type="button" title="Cancela la intervención actual y deja a Valentina en silencio">Cancelar acción</button>
+      <a class="btn" href="/api/memory" target="_blank" rel="noopener">Memoria del agente</a>
+      <a class="btn" href="/stage" target="_blank" rel="noopener">Señal OBS</a>
+    </div>
+  </header>
+
+  <main class="config-workspace">
+    <section class="config-col" aria-label="Operación en vivo">
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Expresiones de Valentina (6 estados)</h2>
+          <label class="toggle-label">
+            <input id="speak-on-expr-toggle" type="checkbox" />
+            Hablar al cambiar
+          </label>
+        </div>
+
+        <div class="expr-grid">
+          <button class="expr-btn" data-expr="alegre" type="button">
+            <span class="expr-name">Alegre</span>
+            <span class="expr-sub">Entusiasta · saludo</span>
+          </button>
+          <button class="expr-btn" data-expr="pensativa" type="button">
+            <span class="expr-name">Pensativa</span>
+            <span class="expr-sub">Analítica · lentes</span>
+          </button>
+          <button class="expr-btn" data-expr="sorprendida" type="button">
+            <span class="expr-name">Sorprendida</span>
+            <span class="expr-sub">Asombrada · rebote</span>
+          </button>
+          <button class="expr-btn" data-expr="confiada" type="button">
+            <span class="expr-name">Confiada</span>
+            <span class="expr-sub">Determinada · firme</span>
+          </button>
+          <button class="expr-btn" data-expr="preocupada" type="button">
+            <span class="expr-name">Preocupada</span>
+            <span class="expr-sub">Empática · atención</span>
+          </button>
+          <button class="expr-btn is-active" data-expr="carismatica" type="button">
+            <span class="expr-name">Carismática</span>
+            <span class="expr-sub">Animada · presenta</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Simulador de Comentarios TikTok LIVE</h2>
+        </div>
+
+        <form class="chat-form" id="chat-form">
+          <input class="input-field" id="chat-user" type="text" value="Carlos" aria-label="Usuario TikTok" placeholder="Usuario" />
+          <input class="input-field" id="chat-text" type="text" aria-label="Pregunta del espectador" placeholder="Pregunta del espectador (ej. Tengo ferretería y uso Excel)..." />
+          <button class="btn btn-primary" type="submit">Enviar</button>
+        </form>
+
+        <div class="chat-status" id="chat-status">La respuesta se transmite en vivo por SSE; el agente decide qué hacer con cada comentario.</div>
+
+        <div class="chips-wrap">
+          <button class="chip-btn" type="button" data-user="Carlos" data-question="Tengo una ferretería y manejo todo en Excel, ¿cómo paso mis 2000 productos?">Ferretería + Excel</button>
+          <button class="chip-btn" type="button" data-user="Dra. Elena" data-question="Tengo una farmacia, ¿controla lotes y fechas de vencimiento?">Farmacia + Lotes</button>
+          <button class="chip-btn" type="button" data-user="Marco" data-question="Tengo un restaurante MYPE, ¿tiene el IGV de 10.5% y comandas?">Restaurante 10.5%</button>
+          <button class="chip-btn" type="button" data-user="Lucía" data-question="¿Tienen módulo para hoteles con recepción por pisos?">Hoteles</button>
+          <button class="chip-btn" type="button" data-user="Jorge" data-question="¿Genera SIRE RVIE/RCE y exporta a CONCAR?">SIRE + CONCAR</button>
+          <button class="chip-btn" type="button" data-user="TransSur" data-question="¿Emite Guías de Remisión GRE y controla detracciones SPOT?">GRE + Tesorería</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Módulo en pantalla (vista en vivo)</h2>
+          <a class="btn" href="/" target="_blank" rel="noopener">Ver en vivo ↗</a>
+        </div>
+        <div class="erp-quick-nav">
+          <button class="erp-nav-btn is-active" type="button" data-route="/dashboard">Dashboard</button>
+          <button class="erp-nav-btn" type="button" data-route="/documents/create">Facturar</button>
+          <button class="erp-nav-btn" type="button" data-route="/pos">POS</button>
+          <button class="erp-nav-btn" type="button" data-route="/items">Productos</button>
+          <button class="erp-nav-btn" type="button" data-route="/reports/kardex">Kardex</button>
+          <button class="erp-nav-btn" type="button" data-route="/treasury">Tesorería</button>
+          <button class="erp-nav-btn" type="button" data-route="/reports/sire/rvie">SIRE</button>
+          <button class="erp-nav-btn" type="button" data-route="/dispatches">GRE</button>
+          <button class="erp-nav-btn" type="button" data-route="/hotels/reception">Hoteles</button>
+        </div>
+        <div class="chat-status" id="route-status">La pantalla de la página en vivo cambia con esta selección.</div>
+      </div>
+    </section>
+
+    <section class="config-col" aria-label="Inteligencia y configuración">
+      <div class="panel agent-panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Inteligencia del Agente</h2>
+          <span class="agent-badge is-muted" id="agent-provider-badge">sin datos</span>
+        </div>
+        <div class="agent-grid" id="agent-rows" aria-live="polite"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Configuración del sistema</h2>
+          <span class="agent-badge is-muted" id="cfg-mode-badge">—</span>
+        </div>
+
+        <form class="config-form" id="config-form" novalidate>
+          <fieldset class="config-group">
+            <legend>Proveedor de IA y razonamiento</legend>
+            <label class="config-field">
+              <span>Proveedor</span>
+              <select id="cfg-provider" name="provider"></select>
+            </label>
+            <label class="config-field">
+              <span>Modelo</span>
+              <input id="cfg-model" name="model" type="text" list="cfg-model-options" autocomplete="off" spellcheck="false" />
+              <datalist id="cfg-model-options"></datalist>
+            </label>
+            <label class="config-field">
+              <span>Razonamiento</span>
+              <select id="cfg-reasoning" name="reasoning">
+                <option value="auto">auto (ligero; profundo si la pregunta lo amerita)</option>
+                <option value="low">low</option>
+                <option value="medium">medium</option>
+                <option value="high">high</option>
+              </select>
+            </label>
+            <div class="config-hint" id="cfg-brain-status">—</div>
+          </fieldset>
+
+          <fieldset class="config-group">
+            <legend>Voz (Deepgram)</legend>
+            <label class="config-field">
+              <span>Modelo de voz</span>
+              <input id="cfg-voice-model" name="voice_model" type="text" autocomplete="off" spellcheck="false" />
+            </label>
+            <label class="config-field">
+              <span>Velocidad (0.5–1.5)</span>
+              <input id="cfg-voice-speed" name="voice_speed" type="number" min="0.5" max="1.5" step="0.05" />
+            </label>
+            <label class="config-field">
+              <span>Expresividad (−2…2, 0 normal)</span>
+              <input id="cfg-voice-expressivity" name="voice_expressivity" type="number" min="-2" max="2" step="1" />
+            </label>
+            <div class="config-hint" id="cfg-voice-status">—</div>
+          </fieldset>
+
+          <fieldset class="config-group">
+            <legend>Ritmo, pausas y límites</legend>
+            <label class="config-field">
+              <span>Enfriamiento comercial (s)</span>
+              <input id="cfg-cooldown" name="commercial_cooldown_secs" type="number" min="30" max="3600" step="10" />
+            </label>
+            <label class="config-field">
+              <span>Silencio mínimo (s)</span>
+              <input id="cfg-idle-min" name="idle_min_secs" type="number" min="1" max="300" step="0.5" />
+            </label>
+            <label class="config-field">
+              <span>Silencio máximo (s)</span>
+              <input id="cfg-idle-max" name="idle_max_secs" type="number" min="1" max="900" step="0.5" />
+            </label>
+            <label class="config-field">
+              <span>Intervenciones seguidas</span>
+              <input id="cfg-max-consecutive" name="max_consecutive" type="number" min="1" max="50" step="1" />
+            </label>
+            <label class="config-field">
+              <span>Espera tras silencio (s)</span>
+              <input id="cfg-silence-hold" name="silence_hold_secs" type="number" min="2" max="120" step="1" />
+            </label>
+            <label class="config-field">
+              <span>Llamadas al LLM por minuto</span>
+              <input id="cfg-calls" name="llm_calls_per_min" type="number" min="1" max="60" step="1" />
+            </label>
+            <label class="config-field">
+              <span>Presupuesto de tokens por hora</span>
+              <input id="cfg-token-budget" name="token_budget_hour" type="number" min="10000" max="10000000" step="10000" />
+            </label>
+          </fieldset>
+
+          <fieldset class="config-group">
+            <legend>Claves y credenciales</legend>
+            <div class="config-chips" id="cfg-secrets">—</div>
+            <div class="config-hint">Las claves se editan en <code>.env</code> y nunca se muestran aquí. Ollama y <code>rules</code> no necesitan clave.</div>
+            <div class="config-hint" id="cfg-paths">—</div>
+          </fieldset>
+
+          <div class="config-actions">
+            <button class="btn btn-primary" type="submit">Guardar y aplicar</button>
+            <button class="btn" type="button" id="cfg-reload">Recargar</button>
+            <button class="btn btn-danger" type="button" id="cfg-reset">Restaurar valores</button>
+            <span class="config-status" id="cfg-status" role="status"></span>
+          </div>
+          <ul class="config-errors" id="cfg-errors" hidden></ul>
+        </form>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Sesión en vivo</h2>
+        </div>
+        <div class="stats-strip">
+          <div class="stat-cell">
+            <div class="stat-label">Respondidas</div>
+            <div class="stat-num" id="kpi-questions">0</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-label">Educativos</div>
+            <div class="stat-num" id="kpi-idle">0</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-label">Leads DEMO</div>
+            <div class="stat-num" id="kpi-leads">0</div>
+          </div>
+        </div>
+        <details class="raw-cue-details">
+          <summary>Ver DirectorCue JSON</summary>
+          <pre class="raw-cue-pre" id="director-json"></pre>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/js/config-page.js"></script>
+</body>
+</html>

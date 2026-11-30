@@ -7,6 +7,7 @@
 
 pub mod agent;
 pub mod llm;
+pub mod settings;
 
 use agent::{AgentEvent, AgentRuntime, AgentTelemetry};
 use cognitive_core::prompt::{build_system_prompt, CommercialConfig};
@@ -16,8 +17,9 @@ use commercial_brain::{ConsultativeResponder, LiveComment, LiveEventQueue, Queue
 use director_protocol::{
     AvatarEmotion, AvatarGesture, BroadcastScene, DirectorCue, GazeTarget, SalesStage,
 };
-use llm::LlmBackend;
+use llm::{LlmBackend, ReasoningEffort};
 use serde::{Deserialize, Serialize};
+use settings::{RuntimeSettings, SettingsUpdate};
 use std::env;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -153,9 +155,24 @@ pub struct AppState {
     /// Sentence boundaries of the turn being played.
     pub turn_audio: Option<TurnAudio>,
     pub live_started_unix: u64,
+    /// Operator-tunable overrides persisted in `.valentina/config.json`.
+    pub settings: RuntimeSettings,
+    pub settings_path: std::path::PathBuf,
+    /// Effective reasoning override (settings or `LLM_REASONING`); `None` keeps the per-decision heuristic.
+    pub reasoning: Option<ReasoningEffort>,
+    /// Demo route currently requested by the show (agent decision or operator).
+    pub demo_route: String,
 }
 
 impl AppState {
+    /// Records which demo route is on screen (agent decision or operator command).
+    pub fn set_demo_route(&mut self, route: &str) {
+        self.demo_route = route.to_string();
+        if let Some(packet) = self.last_packet.as_mut() {
+            packet.active_route = route.to_string();
+        }
+    }
+
     pub fn notify_agent(&self, event: AgentEvent) {
         if let Some(tx) = &self.agent_tx {
             let _ = tx.send(event);
@@ -172,6 +189,126 @@ impl AppState {
             .map(|end_ms| first + Duration::from_millis(*end_ms))
             .find(|at| *at > now)
     }
+}
+
+/// Voice configuration derived from the environment (operator overrides are applied on top by the settings page).
+fn flux_config_from_env() -> DeepgramFluxConfig {
+    let mut config = DeepgramFluxConfig::default();
+    if let Ok(model) = env::var("DEEPGRAM_VOICE_MODEL") {
+        if !model.trim().is_empty() {
+            config.model = model;
+        }
+    }
+    if let Ok(speed) = env::var("DEEPGRAM_VOICE_SPEED") {
+        if let Ok(value) = speed.trim().parse::<f32>() {
+            config.speed = value;
+        }
+    }
+    if let Ok(expressivity) = env::var("DEEPGRAM_VOICE_EXPRESSIVITY") {
+        if let Ok(value) = expressivity.trim().parse::<i8>() {
+            config.expressivity = value;
+        }
+    }
+    if let Some(endpoint) = env::var("DEEPGRAM_TTS_ENDPOINT")
+        .ok()
+        .filter(|value| value.starts_with("https://"))
+    {
+        config.rest_endpoint = endpoint;
+    }
+    if let Some(endpoint) = env::var("DEEPGRAM_TTS_WS_ENDPOINT")
+        .ok()
+        .filter(|value| value.starts_with("wss://"))
+    {
+        config.ws_endpoint = endpoint;
+    }
+    config.sanitized()
+}
+
+/// Provider key of the active backend, for the configuration page (`opencode`, `anthropic`, `ollama`, `rules`).
+fn provider_key(label: &str) -> &'static str {
+    if label.starts_with("opencode/") {
+        "opencode"
+    } else if label.starts_with("anthropic/") {
+        "anthropic"
+    } else if label.starts_with("ollama/") {
+        "ollama"
+    } else if label.starts_with("openai-compatible/") {
+        "openai-compatible"
+    } else {
+        "rules"
+    }
+}
+
+/// Effective configuration served to the operator page: live values, available providers and credential presence
+/// (never the secrets themselves).
+fn config_snapshot(state: &mut AppState) -> serde_json::Value {
+    let now = Instant::now();
+    let scheduler_snapshot = state.agent.scheduler.snapshot(now);
+    let scheduler = state.agent.scheduler.config().clone();
+    let provider_label = state
+        .llm
+        .as_ref()
+        .map(LlmBackend::label)
+        .unwrap_or_else(|| "rules".to_string());
+    let models: std::collections::HashMap<&'static str, String> =
+        LlmBackend::provider_models().into_iter().collect();
+    let providers: Vec<serde_json::Value> = LlmBackend::provider_statuses()
+        .into_iter()
+        .map(|(name, configured)| {
+            serde_json::json!({
+                "name": name,
+                "configured": configured,
+                "default_model": models.get(name).cloned().unwrap_or_default(),
+            })
+        })
+        .collect();
+    let configured = |name: &str| {
+        providers
+            .iter()
+            .find(|provider| provider["name"] == name)
+            .is_some_and(|provider| provider["configured"].as_bool().unwrap_or(false))
+    };
+    serde_json::json!({
+        "settings": state.settings,
+        "effective": {
+            "provider": {
+                "selected": provider_key(&provider_label),
+                "label": provider_label,
+                "state": state.agent.provider.state.label_es(),
+            },
+            "reasoning": state.reasoning.map(|effort| effort.code()).unwrap_or("auto"),
+            "voice": {
+                "model": state.flux_config.model,
+                "speed": state.flux_config.speed,
+                "expressivity": state.flux_config.expressivity,
+                "rest_endpoint": state.flux_config.rest_endpoint,
+                "ws_endpoint": state.flux_config.ws_endpoint,
+            },
+            "pacing": {
+                "idle_min_secs": scheduler.idle_min.as_secs_f64(),
+                "idle_max_secs": scheduler.idle_max.as_secs_f64(),
+                "max_consecutive": scheduler.max_consecutive,
+                "silence_hold_secs": scheduler.silence_hold.as_secs_f64(),
+                "commercial_cooldown_secs": scheduler.commercial_cooldown.as_secs(),
+            },
+            "limits": {
+                "llm_calls_per_min": scheduler.llm_calls_per_min,
+                "token_budget_hour": scheduler.token_budget_per_hour,
+                "calls_last_minute": scheduler_snapshot.calls_last_minute,
+                "tokens_last_hour": scheduler_snapshot.tokens_last_hour,
+            },
+        },
+        "providers": providers,
+        "secrets": {
+            "deepgram": env::var("DEEPGRAM_API_KEY").is_ok_and(|value| !value.trim().is_empty()),
+            "opencode": configured("opencode"),
+            "anthropic": configured("anthropic"),
+        },
+        "paths": {
+            "settings": state.settings_path.display().to_string(),
+            "memory": env::var("VALENTINA_MEMORY_PATH").unwrap_or_else(|_| ".valentina/memory.json".to_string()),
+        },
+    })
 }
 
 /// Loads `.env` from the current directory (public for the offline evaluation binaries).
@@ -279,6 +416,40 @@ pub fn default_expression_for_emotion(emotion: AvatarEmotion) -> &'static str {
         AvatarEmotion::Understanding => "preocupada",
         AvatarEmotion::Friendly => "carismatica",
     }
+}
+
+/// Maps the operator-facing pages to their HTML file (`/` live studio, `/config` controls, `/stage` OBS).
+pub fn html_page(path: &str) -> Option<&'static str> {
+    match path.split('?').next().unwrap_or(path) {
+        "/" | "/index.html" => Some("web/index.html"),
+        "/config" | "/config.html" => Some("web/config.html"),
+        "/stage" | "/stage.html" => Some("web/stage.html"),
+        _ => None,
+    }
+}
+
+/// Demo routes the operator may force from the configuration page (same whitelist the model can request).
+pub fn is_allowed_demo_route(route: &str) -> bool {
+    use director_protocol::DemoModule;
+    const MODULES: [DemoModule; 15] = [
+        DemoModule::Dashboard,
+        DemoModule::NewInvoice,
+        DemoModule::DocumentsList,
+        DemoModule::Pos,
+        DemoModule::CashRegister,
+        DemoModule::ProductsMigration,
+        DemoModule::CustomersSunat,
+        DemoModule::InventoryKardex,
+        DemoModule::PurchasesSunat,
+        DemoModule::TreasuryCompliance,
+        DemoModule::SireAccounting,
+        DemoModule::QuotationsRecurring,
+        DemoModule::WaybillsGre,
+        DemoModule::HotelsVertical,
+        DemoModule::EcommerceStore,
+    ];
+    let clean = route.split('?').next().unwrap_or(route);
+    clean == "/dashboard" || MODULES.iter().any(|module| module.tenant_path() == clean)
 }
 
 /// Resolves a static asset URL path strictly under `web/{css,js,vendor,assets}/...`, rejecting any traversal.
@@ -514,6 +685,7 @@ pub(crate) async fn begin_turn(
         }
         let mut packet = packet;
         packet.turn_id = guard.turn_seq;
+        guard.set_demo_route(&packet.active_route);
         guard.last_packet = Some(packet.clone());
         if let Ok(serialized) = serde_json::to_string(&packet) {
             let _ = guard.event_tx.send(serialized);
@@ -886,6 +1058,11 @@ struct IncomingCommentRequest {
 }
 
 #[derive(Debug, Deserialize)]
+struct RouteChangeRequest {
+    route: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct ModeChangeRequest {
     mode: OperatingMode,
 }
@@ -1003,35 +1180,19 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
     }
 
     match (method, clean_path) {
-        ("GET", "/") | ("GET", "/index.html") => match tokio::fs::read("web/index.html").await {
-            Ok(bytes) => {
-                write_response(&mut stream, "200 OK", "text/html; charset=utf-8", &bytes).await
+        ("GET", path) if html_page(path).is_some() => {
+            let page = html_page(path).unwrap_or_default();
+            match tokio::fs::read(page).await {
+                Ok(bytes) => {
+                    write_response(&mut stream, "200 OK", "text/html; charset=utf-8", &bytes).await
+                }
+                Err(_) => {
+                    let body = format!("{page} not found");
+                    write_response(&mut stream, "404 Not Found", "text/plain", body.as_bytes())
+                        .await
+                }
             }
-            Err(_) => {
-                write_response(
-                    &mut stream,
-                    "404 Not Found",
-                    "text/plain",
-                    b"web/index.html not found",
-                )
-                .await
-            }
-        },
-        ("GET", "/stage") | ("GET", "/stage.html") => match tokio::fs::read("web/stage.html").await
-        {
-            Ok(bytes) => {
-                write_response(&mut stream, "200 OK", "text/html; charset=utf-8", &bytes).await
-            }
-            Err(_) => {
-                write_response(
-                    &mut stream,
-                    "404 Not Found",
-                    "text/plain",
-                    b"web/stage.html not found",
-                )
-                .await
-            }
-        },
+        }
         ("GET", _) if resolve_safe_web_path(clean_path).is_some() => {
             let Some(file_path) = resolve_safe_web_path(clean_path) else {
                 write_response(
@@ -1079,6 +1240,7 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
                     "voice_model": guard.flux_config.model,
                     "voice_speed": guard.flux_config.speed,
                     "voice_expressivity": guard.flux_config.expressivity,
+                    "active_route": guard.demo_route,
                     "pending_queue": guard.queue.snapshot(),
                     "stats": guard.stats,
                     "agent": telemetry,
@@ -1090,6 +1252,152 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
         ("GET", "/api/memory") => {
             let guard = state.lock().await;
             let body = serde_json::to_vec(&guard.agent.memory_summary()).unwrap_or_default();
+            write_response(&mut stream, "200 OK", "application/json", &body).await;
+        }
+        ("GET", "/api/config") => {
+            let mut guard = state.lock().await;
+            let body = serde_json::to_vec(&config_snapshot(&mut guard)).unwrap_or_default();
+            write_response(&mut stream, "200 OK", "application/json", &body).await;
+        }
+        ("POST", "/api/config") => {
+            let Ok(update) = serde_json::from_slice::<SettingsUpdate>(&body_bytes) else {
+                write_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json",
+                    b"{\"ok\":false,\"error\":\"invalid JSON\"}",
+                )
+                .await;
+                return;
+            };
+            let (status, payload) = {
+                let mut guard = state.lock().await;
+                let mut next = if update.reset {
+                    RuntimeSettings::default()
+                } else {
+                    guard.settings.clone()
+                };
+                if !update.reset {
+                    next.apply_patch(&update.settings);
+                }
+                let provider_error = next.provider.as_deref().and_then(|provider| {
+                    if LlmBackend::provider_configured(provider) {
+                        None
+                    } else {
+                        Some(format!(
+                            "el proveedor {provider} no tiene credenciales configuradas"
+                        ))
+                    }
+                });
+                let validation = match provider_error {
+                    Some(error) => Err(error),
+                    None => next.validate(),
+                };
+                match validation {
+                    Err(error) => (400, serde_json::json!({ "ok": false, "error": error })),
+                    Ok(()) => {
+                        // persist first: a change is never applied unless it survives a restart
+                        let persisted = if update.reset {
+                            match std::fs::remove_file(&guard.settings_path) {
+                                Ok(()) => Ok(()),
+                                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                                    Ok(())
+                                }
+                                Err(error) => Err(error),
+                            }
+                        } else {
+                            next.save(&guard.settings_path)
+                        };
+                        match persisted {
+                            Err(error) => (
+                                500,
+                                serde_json::json!({
+                                    "ok": false,
+                                    "error": format!("no se pudo guardar la configuración: {error}"),
+                                }),
+                            ),
+                            Ok(()) => {
+                                guard.flux_config = next.voice_config(&flux_config_from_env());
+                                let scheduler = next.scheduler_config(&SchedulerConfig::from_env());
+                                guard.agent.scheduler.set_config(scheduler);
+                                guard.reasoning = next
+                                    .reasoning_effort()
+                                    .or_else(LlmBackend::reasoning_override);
+                                let provider_changed = update.reset
+                                    || update.settings.provider.is_some()
+                                    || update.settings.model.is_some();
+                                if provider_changed {
+                                    match LlmBackend::from_env_with(
+                                        next.provider.as_deref(),
+                                        next.model.as_deref(),
+                                    ) {
+                                        Some(backend) => {
+                                            let label = backend.label();
+                                            guard.llm = Some(backend.clone());
+                                            guard.agent.provider =
+                                                agent::ProviderHealth::new(Some(label.clone()));
+                                            guard.agent.last_error = None;
+                                            let system = Arc::clone(&guard.llm_system);
+                                            tokio::spawn(async move {
+                                                if let Err(error) =
+                                                    llm::warm_up(&backend, &system).await
+                                                {
+                                                    warn!(error = %error, "warm-up after the provider switch failed");
+                                                }
+                                            });
+                                        }
+                                        None => {
+                                            guard.llm = None;
+                                            guard.agent.provider = agent::ProviderHealth::new(None);
+                                        }
+                                    }
+                                }
+                                guard.settings = next;
+                                let snapshot = config_snapshot(&mut guard);
+                                (200, serde_json::json!({ "ok": true, "config": snapshot }))
+                            }
+                        }
+                    }
+                }
+            };
+            let out = serde_json::to_vec(&payload).unwrap_or_default();
+            let status_text = match status {
+                200 => "200 OK",
+                400 => "400 Bad Request",
+                _ => "500 Internal Server Error",
+            };
+            write_response(&mut stream, status_text, "application/json", &out).await;
+        }
+        ("POST", "/api/route") => {
+            let Ok(request) = serde_json::from_slice::<RouteChangeRequest>(&body_bytes) else {
+                write_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json",
+                    b"{\"ok\":false,\"error\":\"invalid JSON\"}",
+                )
+                .await;
+                return;
+            };
+            if !is_allowed_demo_route(&request.route) {
+                let body = serde_json::to_vec(&serde_json::json!({
+                    "ok": false,
+                    "error": format!("ruta no autorizada: {}", request.route),
+                }))
+                .unwrap_or_default();
+                write_response(&mut stream, "400 Bad Request", "application/json", &body).await;
+                return;
+            }
+            let route = {
+                let mut guard = state.lock().await;
+                guard.set_demo_route(&request.route);
+                let payload =
+                    serde_json::json!({ "kind": "route", "route": guard.demo_route }).to_string();
+                let _ = guard.event_tx.send(payload);
+                guard.demo_route.clone()
+            };
+            let body = serde_json::to_vec(&serde_json::json!({ "ok": true, "route": route }))
+                .unwrap_or_default();
             write_response(&mut stream, "200 OK", "application/json", &body).await;
         }
         ("POST", "/api/expression") => {
@@ -1339,40 +1647,23 @@ pub async fn run() {
 
     load_dotenv(Path::new(".env"));
 
-    let mut flux_config = DeepgramFluxConfig::default();
-    if let Ok(model) = env::var("DEEPGRAM_VOICE_MODEL") {
-        if !model.trim().is_empty() {
-            flux_config.model = model;
-        }
+    let mut flux_config = flux_config_from_env();
+    // Operator overrides from the configuration page (optional file; missing values inherit the environment).
+    let settings_path = RuntimeSettings::path_from_env();
+    let (settings, settings_warning) = RuntimeSettings::load(&settings_path);
+    if let Some(warning) = settings_warning {
+        warn!(warning = %warning, "Operator settings ignored; using the environment defaults");
     }
-    if let Ok(speed_str) = env::var("DEEPGRAM_VOICE_SPEED") {
-        if let Ok(speed) = speed_str.trim().parse::<f32>() {
-            flux_config.speed = speed;
-        }
-    }
-    if let Ok(exp_str) = env::var("DEEPGRAM_VOICE_EXPRESSIVITY") {
-        if let Ok(exp) = exp_str.trim().parse::<i8>() {
-            flux_config.expressivity = exp;
-        }
-    }
-    if let Some(endpoint) = env::var("DEEPGRAM_TTS_ENDPOINT")
-        .ok()
-        .filter(|v| v.starts_with("https://"))
-    {
-        flux_config.rest_endpoint = endpoint;
-    }
-    if let Some(endpoint) = env::var("DEEPGRAM_TTS_WS_ENDPOINT")
-        .ok()
-        .filter(|v| v.starts_with("wss://"))
-    {
-        flux_config.ws_endpoint = endpoint;
-    }
-    flux_config = flux_config.sanitized();
+    flux_config = settings.voice_config(&flux_config);
     let deepgram_api_key = env::var("DEEPGRAM_API_KEY").ok().filter(|k| !k.is_empty());
 
     let commercial = CommercialConfig::from_env();
-    let scheduler_config = SchedulerConfig::from_env();
-    let llm_backend = LlmBackend::from_env();
+    let scheduler_config = settings.scheduler_config(&SchedulerConfig::from_env());
+    let llm_backend =
+        LlmBackend::from_env_with(settings.provider.as_deref(), settings.model.as_deref());
+    let reasoning = settings
+        .reasoning_effort()
+        .or_else(LlmBackend::reasoning_override);
     let llm_system = Arc::new(load_knowledge_prompt(&commercial));
     match &llm_backend {
         Some(b) => {
@@ -1440,6 +1731,10 @@ pub async fn run() {
         agent_tx: Some(agent_tx),
         turn_audio: None,
         live_started_unix: unix_now(),
+        settings,
+        settings_path,
+        reasoning,
+        demo_route: "/dashboard".to_string(),
     }));
 
     info!(
@@ -1533,6 +1828,26 @@ mod tests {
     }
 
     #[test]
+    fn maps_the_operator_pages_and_keeps_only_authorized_demo_routes() {
+        assert_eq!(html_page("/"), Some("web/index.html"));
+        assert_eq!(html_page("/index.html"), Some("web/index.html"));
+        assert_eq!(html_page("/config"), Some("web/config.html"));
+        assert_eq!(html_page("/config.html?tab=brain"), Some("web/config.html"));
+        assert_eq!(html_page("/stage"), Some("web/stage.html"));
+        assert_eq!(html_page("/api/state"), None);
+        assert_eq!(html_page("/etc/passwd"), None);
+
+        assert!(is_allowed_demo_route("/dashboard"));
+        assert!(is_allowed_demo_route("/pos"));
+        assert!(is_allowed_demo_route("/reports/kardex?x=1"));
+        assert!(is_allowed_demo_route("/hotels/reception"));
+        assert!(!is_allowed_demo_route("/admin"));
+        assert!(!is_allowed_demo_route("http://evil.example/"));
+        assert!(!is_allowed_demo_route("/../.env"));
+        assert!(!is_allowed_demo_route("/dashboard/../../etc"));
+    }
+
+    #[test]
     fn encodes_base64_without_external_crates() {
         assert_eq!(encode_base64(b""), "");
         assert_eq!(encode_base64(b"f"), "Zg==");
@@ -1573,6 +1888,10 @@ mod tests {
                 useful: true,
             }),
             live_started_unix: unix_now(),
+            settings: RuntimeSettings::default(),
+            settings_path: PathBuf::from(".valentina/config.json"),
+            reasoning: None,
+            demo_route: "/dashboard".to_string(),
         };
         assert_eq!(
             state.next_sentence_boundary(now + Duration::from_millis(100)),

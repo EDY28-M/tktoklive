@@ -44,7 +44,7 @@ Because Unified Memory is strictly **16 GB**, every architectural decision MUST 
 
 ## 3. Staged Development Roadmap
 
-**Current status:** stages 1–7 are implemented and verified (`cargo test --workspace`: 83 passing, `node --test web/test/*.test.mjs`: 24 passing + 2 pre-existing avatar-geometry failures). The commercial brain is no longer a scripted director: every turn is one validated model decision (`#V1` frame) driven by perception, hybrid memory and an adaptive scheduler. Architecture, configuration and measured results live in `VALENTINA.md`.
+**Current status:** stages 1–7 are implemented and verified (`cargo test --workspace`: 91 passing, `node --test web/test/*.test.mjs`: 29 passing + 2 pre-existing avatar-geometry failures). The commercial brain is no longer a scripted director: every turn is one validated model decision (`#V1` frame) driven by perception, hybrid memory and an adaptive scheduler. Architecture, configuration and measured results live in `VALENTINA.md`.
 
 Do NOT advance to the next stage until the current stage passes real verification tests.
 
