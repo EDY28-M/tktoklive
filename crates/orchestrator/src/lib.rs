@@ -11,9 +11,11 @@ pub mod llm;
 use agent::{AgentEvent, AgentRuntime, AgentTelemetry};
 use cognitive_core::prompt::{build_system_prompt, CommercialConfig};
 use cognitive_core::scheduler::SchedulerConfig;
-use cognitive_core::timeutil::{date_es, unix_now};
+use cognitive_core::timeutil::unix_now;
 use commercial_brain::{ConsultativeResponder, LiveComment, LiveEventQueue, QueuedQuestion};
-use director_protocol::{AvatarEmotion, AvatarGesture, BroadcastScene, DirectorCue, GazeTarget, SalesStage};
+use director_protocol::{
+    AvatarEmotion, AvatarGesture, BroadcastScene, DirectorCue, GazeTarget, SalesStage,
+};
 use llm::LlmBackend;
 use serde::{Deserialize, Serialize};
 use std::env;
@@ -151,7 +153,6 @@ pub struct AppState {
     /// Sentence boundaries of the turn being played.
     pub turn_audio: Option<TurnAudio>,
     pub live_started_unix: u64,
-    pub started_at: Instant,
 }
 
 impl AppState {
@@ -224,7 +225,9 @@ fn encode_base64(input: &[u8]) -> String {
 }
 
 /// Maps the 6 Spanish character-sheet expression presets to verified `DirectorCue` traits and sample lines.
-pub fn map_expression_preset(name: &str) -> Option<(AvatarEmotion, AvatarGesture, GazeTarget, &'static str)> {
+pub fn map_expression_preset(
+    name: &str,
+) -> Option<(AvatarEmotion, AvatarGesture, GazeTarget, &'static str)> {
     match name.trim().to_ascii_lowercase().as_str() {
         "alegre" => Some((
             AvatarEmotion::Enthusiastic,
@@ -316,11 +319,6 @@ fn mime_type_for_path(path: &Path) -> &'static str {
     }
 }
 
-/// Today's date in Peru (UTC-5), spelled out, so the model never invents what day it is.
-pub fn peru_today() -> String {
-    date_es(unix_now())
-}
-
 /// Splits speech into sentences so each one can be synthesized concurrently.
 fn split_sentences(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -328,7 +326,8 @@ fn split_sentences(text: &str) -> Vec<String> {
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         current.push(c);
-        let boundary = matches!(c, '.' | '!' | '?' | '…' | ';') && chars.peek().is_none_or(|n| n.is_whitespace());
+        let boundary = matches!(c, '.' | '!' | '?' | '…' | ';')
+            && chars.peek().is_none_or(|n| n.is_whitespace());
         if boundary {
             let s = current.trim();
             if !s.is_empty() {
@@ -345,7 +344,7 @@ fn split_sentences(text: &str) -> Vec<String> {
 }
 
 /// Allocates the next job id; a newer job cancels an older one still generating its first sentence.
-pub(crate) fn start_job(guard: &mut AppState, _kind: TurnKind) -> u64 {
+pub(crate) fn start_job(guard: &mut AppState) -> u64 {
     guard.job_seq += 1;
     guard.job_seq
 }
@@ -410,7 +409,8 @@ pub(crate) async fn begin_turn(
             guard.stats.questions_answered += 1;
             if matches!(
                 cue.sales_stage,
-                director_protocol::SalesStage::TrialInvitation | director_protocol::SalesStage::MigrationAdvisory
+                director_protocol::SalesStage::TrialInvitation
+                    | director_protocol::SalesStage::MigrationAdvisory
             ) {
                 guard.stats.interested_leads += 1;
             }
@@ -421,7 +421,8 @@ pub(crate) async fn begin_turn(
             guard.stats.commercial_mentions += 1;
         }
         guard.stats.decisions += 1;
-        let (mode_label, live_started, queued) = (guard.mode, guard.live_started_unix, guard.queue.len());
+        let (mode_label, live_started, queued) =
+            (guard.mode, guard.live_started_unix, guard.queue.len());
         let telemetry = guard.agent.telemetry(now, mode_label, live_started, queued);
         (
             guard.flux_config.clone(),
@@ -437,7 +438,9 @@ pub(crate) async fn begin_turn(
         .actions
         .iter()
         .find_map(|a| match a {
-            director_protocol::DemoAction::OpenDemoModule { module } => Some(module.tenant_path().to_string()),
+            director_protocol::DemoAction::OpenDemoModule { module } => {
+                Some(module.tenant_path().to_string())
+            }
             _ => None,
         })
         .unwrap_or_else(|| "/dashboard".to_string());
@@ -453,12 +456,14 @@ pub(crate) async fn begin_turn(
     let viseme_frames = if streaming {
         Vec::new()
     } else {
-        let synth: Vec<i16> = (0..24_000).map(|i| ((i as f32 * 0.09).sin() * 11_000.0) as i16).collect();
+        let synth: Vec<i16> = (0..24_000)
+            .map(|i| ((i as f32 * 0.09).sin() * 11_000.0) as i16)
+            .collect();
         SpeechVisemeAnalyzer::new(flux_cfg.sample_rate).analyze(&synth, base_smile)
     };
     let flux_cfg_for_stream = flux_cfg.clone();
-    let active_expression =
-        explicit_expression.or_else(|| Some(default_expression_for_emotion(cue.emotion).to_string()));
+    let active_expression = explicit_expression
+        .or_else(|| Some(default_expression_for_emotion(cue.emotion).to_string()));
 
     let packet = BroadcastTurnPacket {
         mode,
@@ -481,7 +486,11 @@ pub(crate) async fn begin_turn(
     let packet = {
         let mut guard = state.lock().await;
         guard.turn_seq += 1;
-        guard.audible_kind = if is_question { TurnKind::Reply } else { TurnKind::Monologue };
+        guard.audible_kind = if is_question {
+            TurnKind::Reply
+        } else {
+            TurnKind::Monologue
+        };
         if let Some(job) = job {
             guard.active_job = Some((job, guard.audible_kind));
             guard.deciding = false;
@@ -546,8 +555,20 @@ async fn fetch_flux_pcm_stream(
     tx: mpsc::UnboundedSender<Result<Vec<u8>, String>>,
 ) {
     let payload = serde_json::json!({ "text": llm::for_voice(&text) }).to_string();
-    let headers = [format!("Authorization: Token {api_key}"), "Content-Type: application/json".to_string()];
-    let mut child = match llm::spawn_curl_post(&cfg.rest_url(), &headers, &payload, false).await {
+    let headers = [
+        format!("Authorization: Token {api_key}"),
+        "Content-Type: application/json".to_string(),
+    ];
+    // A long sentence at 0.8x can take a while; the timeout only guards against a stalled connection.
+    let mut child = match llm::spawn_curl_post(
+        &cfg.rest_url(),
+        &headers,
+        &payload,
+        false,
+        Duration::from_secs(120),
+    )
+    .await
+    {
         Ok(c) => c,
         Err(e) => {
             let _ = tx.send(Err(format!("Deepgram Flux: {e}")));
@@ -639,7 +660,11 @@ fn analyze_span(
         .collect()
 }
 
-async fn broadcast_if_current(state: &Arc<Mutex<AppState>>, turn_id: u64, event: &AudioChunkEvent) -> bool {
+async fn broadcast_if_current(
+    state: &Arc<Mutex<AppState>>,
+    turn_id: u64,
+    event: &AudioChunkEvent,
+) -> bool {
     let guard = state.lock().await;
     if guard.turn_seq != turn_id {
         return false;
@@ -670,7 +695,12 @@ async fn stream_turn_audio(
         tokio::spawn(async move {
             while let Some(sentence) = sentences.recv().await {
                 let (tx, rx) = mpsc::unbounded_channel();
-                tokio::spawn(fetch_flux_pcm_stream(cfg.clone(), api_key.clone(), sentence.clone(), tx));
+                tokio::spawn(fetch_flux_pcm_stream(
+                    cfg.clone(),
+                    api_key.clone(),
+                    sentence.clone(),
+                    tx,
+                ));
                 if pending_tx.send((sentence, rx)).is_err() {
                     break;
                 }
@@ -739,8 +769,20 @@ async fn stream_turn_audio(
             } else {
                 (pcm.len() / hop).saturating_sub(STREAM_LOOKAHEAD_FRAMES)
             };
-            let frames = analyze_span(&analyzer, &pcm, hop, sent_frames, frames_to, turn_offset, sample_rate, base_smile);
-            let bytes: Vec<u8> = pcm[sent_samples..].iter().flat_map(|s| s.to_le_bytes()).collect();
+            let frames = analyze_span(
+                &analyzer,
+                &pcm,
+                hop,
+                sent_frames,
+                frames_to,
+                turn_offset,
+                sample_rate,
+                base_smile,
+            );
+            let bytes: Vec<u8> = pcm[sent_samples..]
+                .iter()
+                .flat_map(|s| s.to_le_bytes())
+                .collect();
             let event = AudioChunkEvent {
                 kind: "audio_chunk",
                 turn_id,
@@ -758,10 +800,18 @@ async fn stream_turn_audio(
                 first_audio_logged = true;
                 first_audio_at = Some(Instant::now());
                 let mut guard = state.lock().await;
-                if let Some(audio) = guard.turn_audio.as_mut().filter(|audio| audio.turn_id == turn_id) {
+                if let Some(audio) = guard
+                    .turn_audio
+                    .as_mut()
+                    .filter(|audio| audio.turn_id == turn_id)
+                {
                     audio.first_audio_at = first_audio_at;
                 }
-                info!(turn_id, first_audio_ms = started.elapsed().as_millis() as u64, "First Valentina audio chunk streamed");
+                info!(
+                    turn_id,
+                    first_audio_ms = started.elapsed().as_millis() as u64,
+                    "First Valentina audio chunk streamed"
+                );
             }
             seq += 1;
             sent_samples = pcm.len();
@@ -775,7 +825,11 @@ async fn stream_turn_audio(
         let end_ms = (turn_offset * 1000 / sample_rate) as u64;
         {
             let mut guard = state.lock().await;
-            if let Some(audio) = guard.turn_audio.as_mut().filter(|audio| audio.turn_id == turn_id) {
+            if let Some(audio) = guard
+                .turn_audio
+                .as_mut()
+                .filter(|audio| audio.turn_id == turn_id)
+            {
                 audio.sentence_ends_ms.push(end_ms);
             }
         }
@@ -802,7 +856,8 @@ async fn stream_turn_audio(
                 pkt.cue.speech = subtitle.clone();
             }
             let audio = Duration::from_millis((turn_offset * 1000 / sample_rate) as u64);
-            guard.speaking_until = first_audio_at.map_or_else(Instant::now, |t| t + CLIENT_PREROLL + audio);
+            guard.speaking_until =
+                first_audio_at.map_or_else(Instant::now, |t| t + CLIENT_PREROLL + audio);
         }
         if let Some(job) = job {
             finish_job(&mut guard, job);
@@ -851,11 +906,19 @@ async fn stream_sse_events(mut stream: TcpStream, state: Arc<Mutex<AppState>>) {
 
     let (initial_json, mut rx) = {
         let mut guard = state.lock().await;
-        let mut payload = guard.last_packet.as_ref().and_then(|p| serde_json::to_string(p).ok());
+        let mut payload = guard
+            .last_packet
+            .as_ref()
+            .and_then(|p| serde_json::to_string(p).ok());
         if payload.is_none() {
-            let (mode_hint, live_started, queued) = (guard.mode, guard.live_started_unix, guard.queue.len());
-            let telemetry = guard.agent.telemetry(Instant::now(), mode_hint, live_started, queued);
-            payload = serde_json::to_string(&serde_json::json!({ "kind": "agent", "agent": telemetry })).ok();
+            let (mode_hint, live_started, queued) =
+                (guard.mode, guard.live_started_unix, guard.queue.len());
+            let telemetry = guard
+                .agent
+                .telemetry(Instant::now(), mode_hint, live_started, queued);
+            payload =
+                serde_json::to_string(&serde_json::json!({ "kind": "agent", "agent": telemetry }))
+                    .ok();
         }
         let rx = guard.event_tx.subscribe();
         (payload, rx)
@@ -941,27 +1004,66 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
 
     match (method, clean_path) {
         ("GET", "/") | ("GET", "/index.html") => match tokio::fs::read("web/index.html").await {
-            Ok(bytes) => write_response(&mut stream, "200 OK", "text/html; charset=utf-8", &bytes).await,
-            Err(_) => write_response(&mut stream, "404 Not Found", "text/plain", b"web/index.html not found").await,
+            Ok(bytes) => {
+                write_response(&mut stream, "200 OK", "text/html; charset=utf-8", &bytes).await
+            }
+            Err(_) => {
+                write_response(
+                    &mut stream,
+                    "404 Not Found",
+                    "text/plain",
+                    b"web/index.html not found",
+                )
+                .await
+            }
         },
-        ("GET", "/stage") | ("GET", "/stage.html") => match tokio::fs::read("web/stage.html").await {
-            Ok(bytes) => write_response(&mut stream, "200 OK", "text/html; charset=utf-8", &bytes).await,
-            Err(_) => write_response(&mut stream, "404 Not Found", "text/plain", b"web/stage.html not found").await,
+        ("GET", "/stage") | ("GET", "/stage.html") => match tokio::fs::read("web/stage.html").await
+        {
+            Ok(bytes) => {
+                write_response(&mut stream, "200 OK", "text/html; charset=utf-8", &bytes).await
+            }
+            Err(_) => {
+                write_response(
+                    &mut stream,
+                    "404 Not Found",
+                    "text/plain",
+                    b"web/stage.html not found",
+                )
+                .await
+            }
         },
         ("GET", _) if resolve_safe_web_path(clean_path).is_some() => {
-            let file_path = resolve_safe_web_path(clean_path).unwrap();
+            let Some(file_path) = resolve_safe_web_path(clean_path) else {
+                write_response(
+                    &mut stream,
+                    "404 Not Found",
+                    "text/plain",
+                    b"Asset not found",
+                )
+                .await;
+                return;
+            };
             match tokio::fs::read(&file_path).await {
                 Ok(bytes) => {
                     let mime = mime_type_for_path(&file_path);
                     write_response(&mut stream, "200 OK", mime, &bytes).await;
                 }
-                Err(_) => write_response(&mut stream, "404 Not Found", "text/plain", b"Asset not found").await,
+                Err(_) => {
+                    write_response(
+                        &mut stream,
+                        "404 Not Found",
+                        "text/plain",
+                        b"Asset not found",
+                    )
+                    .await
+                }
             }
         }
         ("GET", "/api/state") => {
             let mut guard = state.lock().await;
             let now = Instant::now();
-            let (mode_hint, live_started, queued) = (guard.mode, guard.live_started_unix, guard.queue.len());
+            let (mode_hint, live_started, queued) =
+                (guard.mode, guard.live_started_unix, guard.queue.len());
             let mut telemetry = guard.agent.telemetry(now, mode_hint, live_started, queued);
             let body = if let Some(ref pkt) = guard.last_packet {
                 let mut packet = pkt.clone();
@@ -992,11 +1094,25 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
         }
         ("POST", "/api/expression") => {
             let Ok(req) = serde_json::from_slice::<ExpressionChangeRequest>(&body_bytes) else {
-                write_response(&mut stream, "400 Bad Request", "application/json", b"{\"error\":\"invalid JSON\"}").await;
+                write_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json",
+                    b"{\"error\":\"invalid JSON\"}",
+                )
+                .await;
                 return;
             };
-            let Some((emotion, gesture, gaze, preview_text)) = map_expression_preset(&req.expression) else {
-                write_response(&mut stream, "400 Bad Request", "application/json", b"{\"error\":\"unknown expression preset\"}").await;
+            let Some((emotion, gesture, gaze, preview_text)) =
+                map_expression_preset(&req.expression)
+            else {
+                write_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json",
+                    b"{\"error\":\"unknown expression preset\"}",
+                )
+                .await;
                 return;
             };
             let intensity = req.intensity.unwrap_or(0.85).clamp(0.0, 1.0);
@@ -1006,18 +1122,22 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
             if speak_preview {
                 let mut cue = {
                     let guard = state.lock().await;
-                    guard.last_packet.as_ref().map(|p| p.cue.clone()).unwrap_or_else(|| DirectorCue {
-                        viewer: None,
-                        intent: "expression_preview".into(),
-                        speech: preview_text.to_string(),
-                        emotion,
-                        emotion_intensity: intensity,
-                        gesture,
-                        gaze,
-                        scene: BroadcastScene::Presenter,
-                        actions: vec![],
-                        sales_stage: SalesStage::Discovery,
-                    })
+                    guard
+                        .last_packet
+                        .as_ref()
+                        .map(|p| p.cue.clone())
+                        .unwrap_or_else(|| DirectorCue {
+                            viewer: None,
+                            intent: "expression_preview".into(),
+                            speech: preview_text.to_string(),
+                            emotion,
+                            emotion_intensity: intensity,
+                            gesture,
+                            gaze,
+                            scene: BroadcastScene::Presenter,
+                            actions: vec![],
+                            sales_stage: SalesStage::Discovery,
+                        })
                 };
                 cue.speech = preview_text.to_string();
                 cue.emotion = emotion;
@@ -1031,33 +1151,37 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
             } else {
                 let updated = {
                     let mut guard = state.lock().await;
-                    let mut pkt = guard.last_packet.clone().unwrap_or_else(|| BroadcastTurnPacket {
-                        mode: guard.mode,
-                        voice_model: guard.flux_config.model.clone(),
-                        voice_speed: guard.flux_config.speed,
-                        voice_expressivity: guard.flux_config.expressivity,
-                        active_expression: Some(expr_key.clone()),
-                        cue: DirectorCue {
-                            viewer: None,
-                            intent: "expression_update".into(),
-                            speech: preview_text.to_string(),
-                            emotion,
-                            emotion_intensity: intensity,
-                            gesture,
-                            gaze,
-                            scene: BroadcastScene::Presenter,
-                            actions: vec![],
-                            sales_stage: SalesStage::Discovery,
-                        },
-                        active_route: "/dashboard".to_string(),
-                        viseme_frames: vec![],
-                        audio_wav_base64: None,
-                        pending_queue: guard.queue.snapshot(),
-                        stats: guard.stats.clone(),
-                        turn_id: 0,
-                        streaming: false,
-                        agent: None,
-                    });
+                    let mut pkt =
+                        guard
+                            .last_packet
+                            .clone()
+                            .unwrap_or_else(|| BroadcastTurnPacket {
+                                mode: guard.mode,
+                                voice_model: guard.flux_config.model.clone(),
+                                voice_speed: guard.flux_config.speed,
+                                voice_expressivity: guard.flux_config.expressivity,
+                                active_expression: Some(expr_key.clone()),
+                                cue: DirectorCue {
+                                    viewer: None,
+                                    intent: "expression_update".into(),
+                                    speech: preview_text.to_string(),
+                                    emotion,
+                                    emotion_intensity: intensity,
+                                    gesture,
+                                    gaze,
+                                    scene: BroadcastScene::Presenter,
+                                    actions: vec![],
+                                    sales_stage: SalesStage::Discovery,
+                                },
+                                active_route: "/dashboard".to_string(),
+                                viseme_frames: vec![],
+                                audio_wav_base64: None,
+                                pending_queue: guard.queue.snapshot(),
+                                stats: guard.stats.clone(),
+                                turn_id: 0,
+                                streaming: false,
+                                agent: None,
+                            });
                     pkt.active_expression = Some(expr_key);
                     pkt.cue.emotion = emotion;
                     pkt.cue.emotion_intensity = intensity;
@@ -1090,7 +1214,9 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
                         timestamp_ms: now_unix * 1000,
                     });
                     if accepted {
-                        guard.agent.observe_comment(now_unix, &req.username, &req.text);
+                        guard
+                            .agent
+                            .observe_comment(now_unix, &req.username, &req.text);
                         guard.notify_agent(AgentEvent::CommentArrived);
                     }
                     (accepted, guard.queue.len())
@@ -1101,7 +1227,13 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
                         "reason": "Blocked by prompt-injection / moderation filter or queue capacity"
                     }))
                     .unwrap_or_default();
-                    write_response(&mut stream, "400 Bad Request", "application/json", &err_body).await;
+                    write_response(
+                        &mut stream,
+                        "400 Bad Request",
+                        "application/json",
+                        &err_body,
+                    )
+                    .await;
                     return;
                 }
                 // The turn streams over SSE; the request returns at once and the agent decides what to do with it.
@@ -1112,7 +1244,13 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
                 .unwrap_or_default();
                 write_response(&mut stream, "200 OK", "application/json", &out).await;
             } else {
-                write_response(&mut stream, "400 Bad Request", "application/json", b"{\"error\":\"invalid JSON\"}").await;
+                write_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json",
+                    b"{\"error\":\"invalid JSON\"}",
+                )
+                .await;
             }
         }
         ("POST", "/api/next-turn") => {
@@ -1126,7 +1264,8 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
                     true
                 }
             };
-            let body = serde_json::to_vec(&serde_json::json!({ "accepted": accepted })).unwrap_or_default();
+            let body = serde_json::to_vec(&serde_json::json!({ "accepted": accepted }))
+                .unwrap_or_default();
             let status = if accepted { "200 OK" } else { "409 Conflict" };
             write_response(&mut stream, status, "application/json", &body).await;
         }
@@ -1134,7 +1273,13 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
             let guard = state.lock().await;
             guard.notify_agent(AgentEvent::OperatorCancel);
             drop(guard);
-            write_response(&mut stream, "200 OK", "application/json", b"{\"accepted\":true}").await;
+            write_response(
+                &mut stream,
+                "200 OK",
+                "application/json",
+                b"{\"accepted\":true}",
+            )
+            .await;
         }
         ("POST", "/api/mode") => {
             if let Ok(req) = serde_json::from_slice::<ModeChangeRequest>(&body_bytes) {
@@ -1155,11 +1300,23 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
                 let out = serde_json::to_vec(&updated).unwrap_or_default();
                 write_response(&mut stream, "200 OK", "application/json", &out).await;
             } else {
-                write_response(&mut stream, "400 Bad Request", "application/json", b"{\"error\":\"invalid mode\"}").await;
+                write_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json",
+                    b"{\"error\":\"invalid mode\"}",
+                )
+                .await;
             }
         }
         _ => {
-            write_response(&mut stream, "404 Not Found", "application/json", b"{\"error\":\"not found\"}").await;
+            write_response(
+                &mut stream,
+                "404 Not Found",
+                "application/json",
+                b"{\"error\":\"not found\"}",
+            )
+            .await;
         }
     }
 }
@@ -1198,6 +1355,18 @@ pub async fn run() {
             flux_config.expressivity = exp;
         }
     }
+    if let Some(endpoint) = env::var("DEEPGRAM_TTS_ENDPOINT")
+        .ok()
+        .filter(|v| v.starts_with("https://"))
+    {
+        flux_config.rest_endpoint = endpoint;
+    }
+    if let Some(endpoint) = env::var("DEEPGRAM_TTS_WS_ENDPOINT")
+        .ok()
+        .filter(|v| v.starts_with("wss://"))
+    {
+        flux_config.ws_endpoint = endpoint;
+    }
     flux_config = flux_config.sanitized();
     let deepgram_api_key = env::var("DEEPGRAM_API_KEY").ok().filter(|k| !k.is_empty());
 
@@ -1224,13 +1393,18 @@ pub async fn run() {
         tokio::spawn(async move {
             let t = Instant::now();
             match llm::warm_up(&backend, &system).await {
-                Ok(()) => info!(llm = %backend.label(), ms = t.elapsed().as_millis() as u64, "LLM ready (model and prompt cache warm)"),
-                Err(e) => warn!(llm = %backend.label(), error = %e, "LLM warm-up failed; contingencies will cover the show"),
+                Ok(()) => {
+                    info!(llm = %backend.label(), ms = t.elapsed().as_millis() as u64, "LLM ready (model and prompt cache warm)")
+                }
+                Err(e) => {
+                    warn!(llm = %backend.label(), error = %e, "LLM warm-up failed; contingencies will cover the show")
+                }
             }
         });
     }
 
-    let memory_path = env::var("VALENTINA_MEMORY_PATH").unwrap_or_else(|_| ".valentina/memory.json".to_string());
+    let memory_path =
+        env::var("VALENTINA_MEMORY_PATH").unwrap_or_else(|_| ".valentina/memory.json".to_string());
     let agent_runtime = AgentRuntime::new(
         llm_backend.as_ref().map(LlmBackend::label),
         commercial,
@@ -1266,7 +1440,6 @@ pub async fn run() {
         agent_tx: Some(agent_tx),
         turn_audio: None,
         live_started_unix: unix_now(),
-        started_at: now,
     }));
 
     info!(
@@ -1282,7 +1455,9 @@ pub async fn run() {
     tokio::spawn(agent::run_agent_loop(Arc::clone(&state), agent_rx));
 
     let bind_addr = env::var("ORCHESTRATOR_BIND").unwrap_or_else(|_| "127.0.0.1:7878".to_string());
-    let listener = TcpListener::bind(&bind_addr).await.expect("failed to bind orchestrator HTTP port");
+    let listener = TcpListener::bind(&bind_addr)
+        .await
+        .expect("failed to bind orchestrator HTTP port");
     info!(address = %bind_addr, "Valentina AI Presenter Studio & Control Center listening");
 
     loop {
@@ -1310,30 +1485,33 @@ mod tests {
     }
 
     #[test]
-    fn spells_todays_date_in_spanish() {
-        let today = peru_today();
-        assert!(today.contains(" de 20"), "{today}");
-        assert!(
-            ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
-                .iter()
-                .any(|d| today.starts_with(d)),
-            "{today}"
-        );
-    }
-
-    #[test]
     fn splits_speech_into_sentences_for_parallel_synthesis() {
         assert_eq!(
             split_sentences("Hola Carlos. ¿Cuántos usuarios? Son 99 soles al mes; sin límite"),
-            vec!["Hola Carlos.", "¿Cuántos usuarios?", "Son 99 soles al mes;", "sin límite"]
+            vec![
+                "Hola Carlos.",
+                "¿Cuántos usuarios?",
+                "Son 99 soles al mes;",
+                "sin límite"
+            ]
         );
-        assert_eq!(split_sentences("Versión 4.5 lista."), vec!["Versión 4.5 lista."]);
+        assert_eq!(
+            split_sentences("Versión 4.5 lista."),
+            vec!["Versión 4.5 lista."]
+        );
         assert!(split_sentences("   ").is_empty());
     }
 
     #[test]
     fn maps_all_six_spanish_expression_presets() {
-        for key in ["alegre", "pensativa", "sorprendida", "confiada", "preocupada", "carismatica"] {
+        for key in [
+            "alegre",
+            "pensativa",
+            "sorprendida",
+            "confiada",
+            "preocupada",
+            "carismatica",
+        ] {
             assert!(map_expression_preset(key).is_some(), "missing preset {key}");
         }
         assert!(map_expression_preset("invalid").is_none());
@@ -1395,7 +1573,6 @@ mod tests {
                 useful: true,
             }),
             live_started_unix: unix_now(),
-            started_at: now,
         };
         assert_eq!(
             state.next_sentence_boundary(now + Duration::from_millis(100)),
@@ -1405,6 +1582,9 @@ mod tests {
             state.next_sentence_boundary(now + Duration::from_millis(1_300)),
             Some(now + Duration::from_millis(2_400))
         );
-        assert_eq!(state.next_sentence_boundary(now + Duration::from_millis(5_000)), None);
+        assert_eq!(
+            state.next_sentence_boundary(now + Duration::from_millis(5_000)),
+            None
+        );
     }
 }

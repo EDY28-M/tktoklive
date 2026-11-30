@@ -1,15 +1,16 @@
 use serde::{Deserialize, Serialize};
 
 /// Deepgram Flux TTS (`/v2/speak`) model and prosody configuration.
-/// Reference: `wss://api.deepgram.com/v2/speak?model=flux-valentina-es&encoding=linear16&sample_rate=24000&speed=0.6&expressivity=-1`
+/// Reference: `wss://api.deepgram.com/v2/speak?model=flux-valentina-es&encoding=linear16&sample_rate=24000&speed=0.8&expressivity=0`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeepgramFluxConfig {
     pub model: String,
     pub sample_rate: u32,
     pub encoding: String,
-    /// Speaking rate multiplier (`0.5 ..= 1.5` in `0.05` increments). Tuned default: `0.6`.
+    /// Speaking rate multiplier (`0.5 ..= 1.5` in `0.05` increments). Reference setup: `0.8` (0.8x).
     pub speed: f32,
-    /// Prosodic expressivity register (`-2 ..= 2`, calm to animated). Tuned default: `-1`.
+    /// Prosodic expressivity register (`-2 ..= 2`; `0` = normal, negative calmer, positive more animated).
+    /// Reference setup: `0`.
     pub expressivity: i8,
     pub rest_endpoint: String,
     pub ws_endpoint: String,
@@ -21,8 +22,8 @@ impl Default for DeepgramFluxConfig {
             model: "flux-valentina-es".to_string(),
             sample_rate: 24_000,
             encoding: "linear16".to_string(),
-            speed: 0.6,
-            expressivity: -1,
+            speed: 0.8,
+            expressivity: 0,
             rest_endpoint: "https://api.deepgram.com/v2/speak".to_string(),
             ws_endpoint: "wss://api.deepgram.com/v2/speak".to_string(),
         }
@@ -110,11 +111,17 @@ mod tests {
     fn defaults_to_flux_valentina_es_v2_endpoint() {
         let cfg = DeepgramFluxConfig::default();
         assert_eq!(cfg.model, "flux-valentina-es");
-        assert!((cfg.speed - 0.6).abs() < f32::EPSILON);
-        assert_eq!(cfg.expressivity, -1);
+        assert!((cfg.speed - 0.8).abs() < f32::EPSILON);
+        assert_eq!(cfg.expressivity, 0);
         assert_eq!(
             cfg.ws_url(),
-            "wss://api.deepgram.com/v2/speak?model=flux-valentina-es&encoding=linear16&sample_rate=24000&speed=0.6&expressivity=-1"
+            "wss://api.deepgram.com/v2/speak?model=flux-valentina-es&encoding=linear16&sample_rate=24000&speed=0.8&expressivity=0"
+        );
+        // the REST stream used by the orchestrator must carry the same prosody
+        assert!(
+            cfg.rest_url().contains("speed=0.8&expressivity=0"),
+            "{}",
+            cfg.rest_url()
         );
     }
 

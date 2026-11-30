@@ -12,7 +12,8 @@
 //! - **Neutral contingency lines** for a long outage, deliberately without any commercial content.
 
 use director_protocol::{
-    AvatarEmotion, AvatarGesture, BroadcastScene, DemoAction, DemoModule, DirectorCue, GazeTarget, SalesStage,
+    AvatarEmotion, AvatarGesture, BroadcastScene, DemoAction, DemoModule, DirectorCue, GazeTarget,
+    SalesStage,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -45,25 +46,91 @@ fn normalize_for_moderation(text: &str) -> String {
 /// Subtler cases are left to the model, which decides silence.
 pub fn is_offensive(text: &str) -> bool {
     const WORDS: &[&str] = &[
-        "ctm", "csm", "hdp", "ptm", "mrd", "conchatumare", "conchatumadre", "conchasumadre", "conchesumadre",
-        "puta", "putas", "puto", "putos", "putita", "maricon", "maricones", "marica", "marico", "cabron", "cabrona",
-        "zora", "zoras", "pinga", "verga", "vergas", "carajo", "mongol", "mongolo", "tarado", "tarada",
-        "retrasado", "retrasada", "subnormal", "culero", "culo", "tetas", "desnuda", "nudes", "gonorea",
-        "fuck", "fucking", "shit", "bitch", "whore", "slut", "dick",
+        "ctm",
+        "csm",
+        "hdp",
+        "ptm",
+        "mrd",
+        "conchatumare",
+        "conchatumadre",
+        "conchasumadre",
+        "conchesumadre",
+        "puta",
+        "putas",
+        "puto",
+        "putos",
+        "putita",
+        "maricon",
+        "maricones",
+        "marica",
+        "marico",
+        "cabron",
+        "cabrona",
+        "zora",
+        "zoras",
+        "pinga",
+        "verga",
+        "vergas",
+        "carajo",
+        "mongol",
+        "mongolo",
+        "tarado",
+        "tarada",
+        "retrasado",
+        "retrasada",
+        "subnormal",
+        "culero",
+        "culo",
+        "tetas",
+        "desnuda",
+        "nudes",
+        "gonorea",
+        "fuck",
+        "fucking",
+        "shit",
+        "bitch",
+        "whore",
+        "slut",
+        "dick",
     ];
     const STEMS: &[&str] = &[
-        "idiot", "estupid", "imbecil", "pendej", "huevon", "huevad", "webon", "webad", "cojud", "mierd",
-        "malparid", "mamaguev", "chupal", "chupame", "hijueput", "hijodeput", "conchatu", "conchasu", "conchesu",
+        "idiot",
+        "estupid",
+        "imbecil",
+        "pendej",
+        "huevon",
+        "huevad",
+        "webon",
+        "webad",
+        "cojud",
+        "mierd",
+        "malparid",
+        "mamaguev",
+        "chupal",
+        "chupame",
+        "hijueput",
+        "hijodeput",
+        "conchatu",
+        "conchasu",
+        "conchesu",
     ];
     let normalized = normalize_for_moderation(text);
-    let words: Vec<&str> = normalized.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let words: Vec<&str> = normalized
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
     let joined: String = words.concat();
     words
         .iter()
         .any(|w| WORDS.contains(w) || STEMS.iter().any(|stem| w.starts_with(stem)))
-        || ["hijodeput", "conchatumadre", "conchasumadre", "conchatumare"]
-            .iter()
-            .any(|p| joined.contains(p))
+        || [
+            "hijodeput",
+            "conchatumadre",
+            "conchasumadre",
+            "conchatumare",
+        ]
+        .iter()
+        .any(|p| joined.contains(p))
 }
 
 /// Incoming live chat comment from TikTok LIVE or the web widget.
@@ -97,27 +164,79 @@ impl CommentIntent {
     /// Classifies an untrusted viewer comment with fast deterministic keyword analysis (grouping + perception hint).
     pub fn classify(text: &str) -> Self {
         let lower = text.to_lowercase();
-        if lower.contains("precio") || lower.contains("cuanto cuesta") || lower.contains("cuánto cuesta") || lower.contains("plan") || lower.contains("mensual") {
+        if lower.contains("precio")
+            || lower.contains("cuanto cuesta")
+            || lower.contains("cuánto cuesta")
+            || lower.contains("plan")
+            || lower.contains("mensual")
+        {
             Self::PricingAndPlans
-        } else if lower.contains("excel") || lower.contains("migrar") || lower.contains("importar") || lower.contains("pasar mis productos") {
+        } else if lower.contains("excel")
+            || lower.contains("migrar")
+            || lower.contains("importar")
+            || lower.contains("pasar mis productos")
+        {
             Self::ExcelMigration
-        } else if lower.contains("ferreter") || lower.contains("almacen") || lower.contains("almacén") || lower.contains("stock") || lower.contains("kardex") {
+        } else if lower.contains("ferreter")
+            || lower.contains("almacen")
+            || lower.contains("almacén")
+            || lower.contains("stock")
+            || lower.contains("kardex")
+        {
             Self::HardwareStoreInventory
-        } else if lower.contains("farmacia") || lower.contains("botica") || lower.contains("lote") || lower.contains("vencimiento") {
+        } else if lower.contains("farmacia")
+            || lower.contains("botica")
+            || lower.contains("lote")
+            || lower.contains("vencimiento")
+        {
             Self::PharmacyLotsExpiry
-        } else if lower.contains("restaurante") || lower.contains("10.5") || lower.contains("comida") || lower.contains("comanda") {
+        } else if lower.contains("restaurante")
+            || lower.contains("10.5")
+            || lower.contains("comida")
+            || lower.contains("comanda")
+        {
             Self::RestaurantIgv105
-        } else if lower.contains("hotel") || lower.contains("hospedaje") || lower.contains("habitacion") || lower.contains("habitación") {
+        } else if lower.contains("hotel")
+            || lower.contains("hospedaje")
+            || lower.contains("habitacion")
+            || lower.contains("habitación")
+        {
             Self::HotelReception
-        } else if lower.contains("guia") || lower.contains("guía") || lower.contains("transporte") || lower.contains("gre") || lower.contains("grifo") || lower.contains("placa") {
+        } else if lower.contains("guia")
+            || lower.contains("guía")
+            || lower.contains("transporte")
+            || lower.contains("gre")
+            || lower.contains("grifo")
+            || lower.contains("placa")
+        {
             Self::TransportAndWaybillsGre
-        } else if lower.contains("sire") || lower.contains("concar") || lower.contains("contasis") || lower.contains("contador") || lower.contains("rvie") {
+        } else if lower.contains("sire")
+            || lower.contains("concar")
+            || lower.contains("contasis")
+            || lower.contains("contador")
+            || lower.contains("rvie")
+        {
             Self::SireAndAccountingConcar
-        } else if lower.contains("detraccion") || lower.contains("detracción") || lower.contains("tesoreria") || lower.contains("tesorería") || lower.contains("banco") || lower.contains("ple") {
+        } else if lower.contains("detraccion")
+            || lower.contains("detracción")
+            || lower.contains("tesoreria")
+            || lower.contains("tesorería")
+            || lower.contains("banco")
+            || lower.contains("ple")
+        {
             Self::TreasuryDetractionsSpot
-        } else if lower.contains("pos") || lower.contains("caja") || lower.contains("codigo de barras") || lower.contains("código de barras") || lower.contains("ticket") {
+        } else if lower.contains("pos")
+            || lower.contains("caja")
+            || lower.contains("codigo de barras")
+            || lower.contains("código de barras")
+            || lower.contains("ticket")
+        {
             Self::PosFastSales
-        } else if lower.contains("probar") || lower.contains("demo") || lower.contains("gratis") || lower.contains("prueba") {
+        } else if lower.contains("probar")
+            || lower.contains("demo")
+            || lower.contains("gratis")
+            || lower.contains("prueba")
+        {
             Self::TrialAndDemoAccess
         } else {
             Self::GeneralConsultation
@@ -154,7 +273,10 @@ pub struct LiveEventQueue {
 
 impl LiveEventQueue {
     pub fn new(max_capacity: usize) -> Self {
-        Self { queue: VecDeque::with_capacity(max_capacity), max_capacity }
+        Self {
+            queue: VecDeque::with_capacity(max_capacity),
+            max_capacity,
+        }
     }
 
     /// Rejects prompt-injection attempts, spam and insults (see [`is_offensive`]).
@@ -189,7 +311,9 @@ impl LiveEventQueue {
         // Group with an existing pending question if it shares the same specific commercial intent.
         if intent != CommentIntent::GeneralConsultation {
             if let Some(existing) = self.queue.iter_mut().find(|q| q.intent == intent) {
-                if existing.primary_viewer != comment.username && !existing.additional_viewers.contains(&comment.username) {
+                if existing.primary_viewer != comment.username
+                    && !existing.additional_viewers.contains(&comment.username)
+                {
                     existing.additional_viewers.push(comment.username);
                 }
                 return true;
@@ -470,7 +594,10 @@ mod tests {
         let item = queue.pop_next().unwrap();
         assert_eq!(item.primary_viewer, "María");
         assert_eq!(item.additional_viewers, vec!["Luis".to_string()]);
-        assert_eq!(item.addressed_viewers(), vec!["María".to_string(), "Luis".to_string()]);
+        assert_eq!(
+            item.addressed_viewers(),
+            vec!["María".to_string(), "Luis".to_string()]
+        );
         assert_eq!(item.received_unix, 2);
 
         let responder = ConsultativeResponder::new();
@@ -481,7 +608,14 @@ mod tests {
 
     #[test]
     fn filters_insults_without_flagging_names_or_normal_words() {
-        for rude in ["eres una idiotaaa", "c0jud0", "Valentina estúpida", "ctm que lento", "hijo de puta", "HUEVÓN"] {
+        for rude in [
+            "eres una idiotaaa",
+            "c0jud0",
+            "Valentina estúpida",
+            "ctm que lento",
+            "hijo de puta",
+            "HUEVÓN",
+        ] {
             assert!(is_offensive(rude), "{rude}");
             assert!(!LiveEventQueue::is_safe_comment(rude), "{rude}");
         }
@@ -543,8 +677,16 @@ mod tests {
             assert!(cue.validate().is_ok(), "{intent:?}");
             assert!(cue.speech.contains("Rosa"));
             // no invented discounts, prices or testimonials beyond the verified plan reference
-            for forbidden in ["descuento del", "gratis para siempre", "somos los mejores", "miles de clientes"] {
-                assert!(!cue.speech.to_lowercase().contains(forbidden), "{intent:?}: {forbidden}");
+            for forbidden in [
+                "descuento del",
+                "gratis para siempre",
+                "somos los mejores",
+                "miles de clientes",
+            ] {
+                assert!(
+                    !cue.speech.to_lowercase().contains(forbidden),
+                    "{intent:?}: {forbidden}"
+                );
             }
         }
     }

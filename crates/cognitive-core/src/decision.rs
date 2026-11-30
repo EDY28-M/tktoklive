@@ -13,7 +13,8 @@
 //! reported as warnings, and a model that ignores the protocol still gets to speak (headerless fallback).
 
 use director_protocol::{
-    AvatarEmotion, AvatarGesture, BroadcastScene, DemoAction, DemoModule, DirectorCue, GazeTarget, SalesStage,
+    AvatarEmotion, AvatarGesture, BroadcastScene, DemoAction, DemoModule, DirectorCue, GazeTarget,
+    SalesStage,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -175,7 +176,10 @@ impl Capability {
 
     /// Whether the capability implies a spoken intervention (counts against the consecutive-intervention cap).
     pub const fn speaks(self) -> bool {
-        !matches!(self, Self::Observe | Self::Silence | Self::Ignore | Self::Wait)
+        !matches!(
+            self,
+            Self::Observe | Self::Silence | Self::Ignore | Self::Wait
+        )
     }
 }
 
@@ -434,8 +438,21 @@ pub const fn module_code(module: DemoModule) -> &'static str {
 
 /// All demo modules, used as the documented whitelist in the prompt.
 pub const ALL_MODULE_CODES: [&str; 15] = [
-    "dashboard", "facturar", "documentos", "pos", "caja", "productos", "clientes", "kardex", "compras",
-    "tesoreria", "sire", "cotizaciones", "gre", "hoteles", "tienda",
+    "dashboard",
+    "facturar",
+    "documentos",
+    "pos",
+    "caja",
+    "productos",
+    "clientes",
+    "kardex",
+    "compras",
+    "tesoreria",
+    "sire",
+    "cotizaciones",
+    "gre",
+    "hoteles",
+    "tienda",
 ];
 
 pub fn parse_module(code: &str) -> Option<DemoModule> {
@@ -491,7 +508,14 @@ pub const fn sales_code(stage: SalesStage) -> &'static str {
     }
 }
 
-pub const ALL_SALES_CODES: [&str; 6] = ["discovery", "value", "demo", "objection", "trial", "migration"];
+pub const ALL_SALES_CODES: [&str; 6] = [
+    "discovery",
+    "value",
+    "demo",
+    "objection",
+    "trial",
+    "migration",
+];
 
 pub fn parse_sales(code: &str) -> Option<SalesStage> {
     Some(match code.trim().to_ascii_lowercase().as_str() {
@@ -585,7 +609,12 @@ fn keep_chars(value: &str, max: usize, spaces_as_underscore: bool) -> String {
 fn parse_viewers(value: &str) -> Vec<String> {
     value
         .split(',')
-        .map(|name| keep_chars(name, 24, true).replace('_', " ").trim().to_string())
+        .map(|name| {
+            keep_chars(name, 24, true)
+                .replace('_', " ")
+                .trim()
+                .to_string()
+        })
         .filter(|name| !name.is_empty())
         .take(MAX_ADDRESSED_VIEWERS)
         .collect()
@@ -597,7 +626,10 @@ pub fn parse_header_line(line: &str) -> Result<DecisionHeader, HeaderError> {
     if trimmed.chars().count() > MAX_HEADER_CHARS {
         return Err(HeaderError::TooLong);
     }
-    let rest = trimmed.strip_prefix(PROTOCOL_TAG).ok_or(HeaderError::NotAFrame)?.trim();
+    let rest = trimmed
+        .strip_prefix(PROTOCOL_TAG)
+        .ok_or(HeaderError::NotAFrame)?
+        .trim();
     let mut header = DecisionHeader::default();
     let mut fields = 0_u32;
     for token in rest.split_whitespace() {
@@ -610,7 +642,10 @@ pub fn parse_header_line(line: &str) -> Result<DecisionHeader, HeaderError> {
         fields += 1;
         match key.to_ascii_lowercase().as_str() {
             "s" | "speak" => {
-                header.speak = Some(!matches!(value.to_ascii_lowercase().as_str(), "0" | "no" | "false"));
+                header.speak = Some(!matches!(
+                    value.to_ascii_lowercase().as_str(),
+                    "0" | "no" | "false"
+                ));
             }
             "i" | "intent" => {
                 let slug = keep_chars(value, MAX_INTENT_CHARS, true).to_ascii_lowercase();
@@ -645,15 +680,21 @@ pub fn parse_header_line(line: &str) -> Result<DecisionHeader, HeaderError> {
             },
             "mod" | "module" => match parse_module(value) {
                 Some(module) => header.module = Some(module),
-                None => header.warnings.push(format!("módulo no autorizado: {value}")),
+                None => header
+                    .warnings
+                    .push(format!("módulo no autorizado: {value}")),
             },
             "sc" | "scene" => match parse_scene(value) {
                 Some(scene) => header.scene = Some(scene),
-                None => header.warnings.push(format!("escena no autorizada: {value}")),
+                None => header
+                    .warnings
+                    .push(format!("escena no autorizada: {value}")),
             },
             "st" | "sales" => match parse_sales(value) {
                 Some(stage) => header.sales_stage = Some(stage),
-                None => header.warnings.push(format!("etapa comercial inválida: {value}")),
+                None => header
+                    .warnings
+                    .push(format!("etapa comercial inválida: {value}")),
             },
             "o" | "offer" => header.offer = Some(OfferIntent::parse(value)),
             "to" | "reply_to" => header.reply_to = parse_viewers(value),
@@ -792,7 +833,8 @@ impl FrameParser {
 
     /// True when no protocol frame was found and the stream is plain speech.
     pub fn is_headerless(&self) -> bool {
-        self.state == ParserState::Plain || (self.state == ParserState::Undecided && self.header.is_none())
+        self.state == ParserState::Plain
+            || (self.state == ParserState::Undecided && self.header.is_none())
     }
 
     pub fn header_error(&self) -> Option<&HeaderError> {
@@ -836,9 +878,27 @@ fn split_inline_header(text: &str) -> Option<(DecisionHeader, String)> {
                 !value.is_empty()
                     && matches!(
                         key.to_ascii_lowercase().as_str(),
-                        "s" | "i" | "t" | "m" | "e" | "mod" | "sc" | "st" | "o" | "to" | "n" | "speak"
-                            | "intent" | "topic" | "mood" | "energy" | "module" | "scene" | "sales" | "offer"
-                            | "reply_to" | "note"
+                        "s" | "i"
+                            | "t"
+                            | "m"
+                            | "e"
+                            | "mod"
+                            | "sc"
+                            | "st"
+                            | "o"
+                            | "to"
+                            | "n"
+                            | "speak"
+                            | "intent"
+                            | "topic"
+                            | "mood"
+                            | "energy"
+                            | "module"
+                            | "scene"
+                            | "sales"
+                            | "offer"
+                            | "reply_to"
+                            | "note"
                     )
             }
             None => false,
@@ -859,14 +919,6 @@ fn split_inline_header(text: &str) -> Option<(DecisionHeader, String)> {
     }
     let header = parse_header_line(&text[..fields_end]).ok()?;
     Some((header, text[speech_start..].trim_start().to_string()))
-}
-
-/// Removes protocol lines from a text that is about to be spoken (defence in depth).
-pub fn strip_protocol_lines(text: &str) -> String {
-    text.lines()
-        .filter(|line| !line.trim_start().starts_with('#'))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 #[cfg(test)]
@@ -898,7 +950,10 @@ mod tests {
         assert_eq!(header.module, Some(DemoModule::InventoryKardex));
         assert_eq!(header.scene, Some(BroadcastScene::SoftwareDemo));
         assert_eq!(header.offer, Some(OfferIntent::Soft));
-        assert_eq!(header.reply_to, vec!["Rosa".to_string(), "Luis".to_string()]);
+        assert_eq!(
+            header.reply_to,
+            vec!["Rosa".to_string(), "Luis".to_string()]
+        );
         assert_eq!(header.note.as_deref(), Some("conecta con su bodega"));
         let decision = header.into_decision(DecisionSource::Model);
         assert!(decision.is_intervention());
@@ -907,9 +962,13 @@ mod tests {
 
     #[test]
     fn rejects_non_frames_and_unknown_actions_without_failing_the_turn() {
-        assert_eq!(parse_header_line("Hola Rosa, ¿cómo estás?"), Err(HeaderError::NotAFrame));
+        assert_eq!(
+            parse_header_line("Hola Rosa, ¿cómo estás?"),
+            Err(HeaderError::NotAFrame)
+        );
         assert_eq!(parse_header_line("#V1"), Err(HeaderError::Empty));
-        let header = parse_header_line("#V1 i=reply mod=terminal sc=hack m=euforico e=nope t=x").expect("frame");
+        let header = parse_header_line("#V1 i=reply mod=terminal sc=hack m=euforico e=nope t=x")
+            .expect("frame");
         assert!(header.module.is_none());
         assert!(header.scene.is_none());
         assert_eq!(header.mood, None);
@@ -926,7 +985,10 @@ mod tests {
         let speech = framed.push(" n=saludo\n¡Hola Carlos! ");
         assert_eq!(speech, "¡Hola Carlos! ");
         assert_eq!(framed.header().expect("header").mood, Some(Mood::Alegre));
-        assert_eq!(framed.push("¿Cómo va la ferretería?"), "¿Cómo va la ferretería?");
+        assert_eq!(
+            framed.push("¿Cómo va la ferretería?"),
+            "¿Cómo va la ferretería?"
+        );
 
         let mut plain = FrameParser::new();
         assert_eq!(plain.push("Hola"), "Hola");
@@ -936,10 +998,16 @@ mod tests {
         let mut inline = FrameParser::new();
         let text = inline.push("#V1 i=explain t=excel mod=productos Rosa, mira esto.");
         assert_eq!(text, "Rosa, mira esto.");
-        assert_eq!(inline.header().expect("inline").module, Some(DemoModule::ProductsMigration));
+        assert_eq!(
+            inline.header().expect("inline").module,
+            Some(DemoModule::ProductsMigration)
+        );
 
         let mut broken = FrameParser::new();
-        assert_eq!(broken.push("#V1 esto no es un encabezado\n"), "#V1 esto no es un encabezado\n");
+        assert_eq!(
+            broken.push("#V1 esto no es un encabezado\n"),
+            "#V1 esto no es un encabezado\n"
+        );
         assert!(broken.is_headerless());
     }
 
@@ -955,14 +1023,23 @@ mod tests {
 
     #[test]
     fn applies_metadata_to_a_director_cue_within_authorized_values() {
-        let header = parse_header_line("#V1 i=feature m=sorprendida e=0.9 mod=pos sc=demo st=objection").unwrap();
+        let header =
+            parse_header_line("#V1 i=feature m=sorprendida e=0.9 mod=pos sc=demo st=objection")
+                .unwrap();
         let mut cue = base_cue();
-        header.into_decision(DecisionSource::Model).apply_to_cue(&mut cue);
+        header
+            .into_decision(DecisionSource::Model)
+            .apply_to_cue(&mut cue);
         assert_eq!(cue.emotion, AvatarEmotion::Surprised);
         assert_eq!(cue.scene, BroadcastScene::SoftwareDemo);
         assert_eq!(cue.gaze, GazeTarget::Screen);
         assert_eq!(cue.sales_stage, SalesStage::ObjectionHandling);
-        assert_eq!(cue.actions, vec![DemoAction::OpenDemoModule { module: DemoModule::Pos }]);
+        assert_eq!(
+            cue.actions,
+            vec![DemoAction::OpenDemoModule {
+                module: DemoModule::Pos
+            }]
+        );
         assert_eq!(cue.intent, "feature");
         assert_eq!(cue.emotion_intensity, 0.9);
     }
@@ -997,10 +1074,5 @@ mod tests {
         let decision = header.clone().into_decision(DecisionSource::Model);
         assert!(!decision.capability.speaks());
         assert!(!decision.is_intervention());
-    }
-
-    #[test]
-    fn strips_protocol_lines_from_speech() {
-        assert_eq!(strip_protocol_lines("#V1 i=reply\nHola\n#V1 otra vez"), "Hola");
     }
 }

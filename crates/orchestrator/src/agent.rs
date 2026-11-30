@@ -12,7 +12,9 @@
 //! If the provider fails, the loop uses a verified contextual contingency for real questions and prefers silence
 //! otherwise; it never repeats adverts during an outage.
 
-use crate::llm::{self, ChatTurn, LlmBackend, LlmParams, LlmUsage, ReasoningEffort, SentenceChunker};
+use crate::llm::{
+    self, ChatTurn, LlmBackend, LlmParams, LlmUsage, ReasoningEffort, SentenceChunker,
+};
 use crate::{finish_job, start_job, AppState, OperatingMode, TurnKind};
 use cognitive_core::decision::{
     Capability, Decision, DecisionSource, FrameParser, Mood, OfferIntent,
@@ -21,10 +23,14 @@ use cognitive_core::memory::{EpisodeKind, MemoryStore};
 use cognitive_core::perception::{
     classify_importance, CommentView, Importance, Perception, Trigger, ViewerView,
 };
-use cognitive_core::prompt::{build_decision_prompt, CommercialConfig};
-use cognitive_core::scheduler::{Admission, CognitiveScheduler, SchedulerConfig, SchedulerSnapshot};
+use cognitive_core::prompt::{build_decision_prompt, is_complex_question, CommercialConfig};
+use cognitive_core::scheduler::{
+    Admission, CognitiveScheduler, SchedulerConfig, SchedulerSnapshot,
+};
 use commercial_brain::{QueuedQuestion, IGNORE_SENTINEL};
-use director_protocol::{AvatarEmotion, AvatarGesture, BroadcastScene, DemoModule, DirectorCue, GazeTarget, SalesStage};
+use director_protocol::{
+    AvatarEmotion, AvatarGesture, BroadcastScene, DemoModule, DirectorCue, GazeTarget, SalesStage,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -94,7 +100,13 @@ impl ProviderHealth {
             Some(label) => (label, Health::Ready),
             None => ("rules".to_string(), Health::RulesOnly),
         };
-        Self { label, state, consecutive_failures: 0, cooldown_until: None, last_error: None }
+        Self {
+            label,
+            state,
+            consecutive_failures: 0,
+            cooldown_until: None,
+            last_error: None,
+        }
     }
 
     fn note_success(&mut self) {
@@ -107,9 +119,15 @@ impl ProviderHealth {
     fn note_failure(&mut self, now: Instant, error: impl Into<String>) {
         self.consecutive_failures = self.consecutive_failures.saturating_add(1);
         self.last_error = Some(error.into());
-        let backoff = Duration::from_secs((20_u64 * 2_u64.pow(self.consecutive_failures.saturating_sub(1))).min(300));
+        let backoff = Duration::from_secs(
+            (20_u64 * 2_u64.pow(self.consecutive_failures.saturating_sub(1))).min(300),
+        );
         self.cooldown_until = Some(now + backoff);
-        self.state = if self.consecutive_failures == 1 { Health::Degraded } else { Health::Down };
+        self.state = if self.consecutive_failures == 1 {
+            Health::Degraded
+        } else {
+            Health::Down
+        };
     }
 
     fn can_call(&self, now: Instant) -> bool {
@@ -141,19 +159,33 @@ impl RepetitionGuard {
     pub fn check(&self, text: &str) -> RepetitionCheck {
         let tokens = tokenize(text);
         if tokens.len() < 5 || self.recent.is_empty() {
-            return RepetitionCheck { repeated: false, ratio: 0.0 };
+            return RepetitionCheck {
+                repeated: false,
+                ratio: 0.0,
+            };
         }
         let grams = ngrams(&tokens, 5);
         if grams.is_empty() {
-            return RepetitionCheck { repeated: false, ratio: 0.0 };
+            return RepetitionCheck {
+                repeated: false,
+                ratio: 0.0,
+            };
         }
         let mut shared = 0_usize;
         for previous in &self.recent {
             let previous_grams = ngrams(previous, 5);
-            shared = shared.max(grams.iter().filter(|gram| previous_grams.contains(gram)).count());
+            shared = shared.max(
+                grams
+                    .iter()
+                    .filter(|gram| previous_grams.contains(gram))
+                    .count(),
+            );
         }
         let ratio = shared as f32 / grams.len() as f32;
-        RepetitionCheck { repeated: ratio >= 0.4, ratio }
+        RepetitionCheck {
+            repeated: ratio >= 0.4,
+            ratio,
+        }
     }
 
     pub fn note(&mut self, text: &str) {
@@ -176,7 +208,10 @@ fn ngrams(tokens: &[String], size: usize) -> Vec<String> {
     if tokens.len() < size {
         return Vec::new();
     }
-    tokens.windows(size).map(|window| window.join(" ")).collect()
+    tokens
+        .windows(size)
+        .map(|window| window.join(" "))
+        .collect()
 }
 
 /// Functional variables of the agent for the current moment (not consciousness, not felt emotions).
@@ -231,6 +266,13 @@ pub struct AgentTelemetry {
     pub last_decision_unix: Option<u64>,
     pub rest_after_turn_ms: u64,
     pub memory_warning: Option<String>,
+    /// Functional agent state (0–1): open questions vs. monologue streak.
+    pub curiosity: f32,
+    pub fatigue: f32,
+    /// A commercial question is pending (operator signal, not model reasoning).
+    pub commercial_interest: bool,
+    /// Last provider failure, cleared on the next successful turn.
+    pub provider_last_error: Option<String>,
 }
 
 /// The persistent + in-memory brain of the running show.
@@ -256,11 +298,9 @@ pub struct AgentRuntime {
     pub silence_reason: Option<String>,
     pub last_error: Option<String>,
     pub last_decision_unix: Option<u64>,
-    pub last_completion_unix: Option<u64>,
     pub rest_after_turn: Duration,
     pub silence_streak: u32,
     pub operator_requested: bool,
-    pub startup_unix: u64,
 }
 
 impl AgentRuntime {
@@ -295,17 +335,20 @@ impl AgentRuntime {
             silence_reason: None,
             last_error: None,
             last_decision_unix: None,
-            last_completion_unix: None,
             rest_after_turn: Duration::ZERO,
             silence_streak: 0,
             operator_requested: false,
-            startup_unix: cognitive_core::timeutil::unix_now(),
         }
     }
 
     /// Rules-only runtime used by unit tests (no network, no files).
     pub fn in_memory_for_tests() -> Self {
-        Self::new(None, CommercialConfig::default(), SchedulerConfig::default(), None)
+        Self::new(
+            None,
+            CommercialConfig::default(),
+            SchedulerConfig::default(),
+            None,
+        )
     }
 
     pub fn memory_warning(&self) -> Option<String> {
@@ -327,7 +370,8 @@ impl AgentRuntime {
             text: clean.clone(),
             age_secs: 0,
             importance: classify_importance(&clean),
-            commercial: classify_importance(&clean) == Importance::Critical && contains_commercial_terms(&clean),
+            commercial: classify_importance(&clean) == Importance::Critical
+                && contains_commercial_terms(&clean),
         };
         self.comments_seen += 1;
         self.comment_log.push_back((now_unix, view.clone()));
@@ -340,7 +384,9 @@ impl AgentRuntime {
             self.new_comments.pop_front();
         }
         let topic = self.state.current_topic.clone();
-        self.memory.memory_mut().observe_comment(now_unix, author, &clean, topic.as_deref());
+        self.memory
+            .memory_mut()
+            .observe_comment(now_unix, author, &clean, topic.as_deref());
         if commercial {
             self.state.commercial_interest = true;
         }
@@ -356,11 +402,13 @@ impl AgentRuntime {
         let consecutive = self.scheduler.consecutive_interventions() as f32;
         // contextual, deterministic drivers: open questions raise curiosity, monologue streaks raise fatigue
         self.state.curiosity = ((pending + consecutive * 0.1) / 3.0).min(1.0);
-        self.state.fatigue = (self
-            .last_decision
-            .as_ref()
-            .map_or(0.0, |decision| if decision.is_intervention() { 0.15 } else { 0.0 })
-            + consecutive * 0.08)
+        self.state.fatigue = (self.last_decision.as_ref().map_or(0.0, |decision| {
+            if decision.is_intervention() {
+                0.15
+            } else {
+                0.0
+            }
+        }) + consecutive * 0.08)
             .min(1.0);
     }
 
@@ -425,12 +473,19 @@ impl AgentRuntime {
         pending_comments: usize,
     ) -> AgentTelemetry {
         let snapshot = self.scheduler.snapshot(now);
-        let decision = self.last_decision.clone().unwrap_or_else(|| Decision::silence(DecisionSource::Silence, "sin decisión aún"));
+        let decision = self
+            .last_decision
+            .clone()
+            .unwrap_or_else(|| Decision::silence(DecisionSource::Silence, "sin decisión aún"));
         let memory = self.memory.memory();
         AgentTelemetry {
             intent: decision.intent.clone(),
             capability: decision.capability.label_es().to_string(),
-            topic: self.state.current_topic.clone().or_else(|| decision.topic.clone()),
+            topic: self
+                .state
+                .current_topic
+                .clone()
+                .or_else(|| decision.topic.clone()),
             action: decision.action_label(),
             decision_source: decision.source.label_es().to_string(),
             expression: self.state.expression.clone(),
@@ -449,7 +504,9 @@ impl AgentRuntime {
             tokens_out: self.last_usage.completion_tokens,
             tokens_total_session: self.total_tokens,
             repetitions: snapshot.repetitions,
-            last_commercial_secs_ago: memory.last_offer().map(|offer| cognitive_core::timeutil::unix_now().saturating_sub(offer)),
+            last_commercial_secs_ago: memory
+                .last_offer()
+                .map(|offer| cognitive_core::timeutil::unix_now().saturating_sub(offer)),
             provider: self.provider.label.clone(),
             provider_state: self.provider.state.label_es().to_string(),
             consecutive_interventions: snapshot.consecutive_interventions,
@@ -458,11 +515,16 @@ impl AgentRuntime {
             decision_warnings: decision.warnings.clone(),
             scheduler: snapshot,
             mode: mode.label_es().to_string(),
-            live_elapsed_secs: cognitive_core::timeutil::unix_now().saturating_sub(live_started_unix),
+            live_elapsed_secs: cognitive_core::timeutil::unix_now()
+                .saturating_sub(live_started_unix),
             pending_comments,
             last_decision_unix: self.last_decision_unix,
             rest_after_turn_ms: self.rest_after_turn.as_millis() as u64,
             memory_warning: self.memory_warning(),
+            curiosity: self.state.curiosity,
+            fatigue: self.state.fatigue,
+            commercial_interest: self.state.commercial_interest,
+            provider_last_error: self.provider.last_error.clone(),
         }
     }
 }
@@ -470,10 +532,38 @@ impl AgentRuntime {
 fn contains_commercial_terms(text: &str) -> bool {
     let lowered = text.to_lowercase();
     [
-        "precio", "cuanto", "cuánto", "cuesta", "plan", "demo", "prueba", "gratis", "sistema", "factura",
-        "boleta", "sunat", "contador", "inventario", "stock", "kardex", "excel", "whatsapp", "comprar",
-        "contratar", "pago", "negocio", "bodega", "ferreteria", "ferretería", "farmacia", "restaurante",
-        "hotel", "transporte", "pos", "caja", "comprobante",
+        "precio",
+        "cuanto",
+        "cuánto",
+        "cuesta",
+        "plan",
+        "demo",
+        "prueba",
+        "gratis",
+        "sistema",
+        "factura",
+        "boleta",
+        "sunat",
+        "contador",
+        "inventario",
+        "stock",
+        "kardex",
+        "excel",
+        "whatsapp",
+        "comprar",
+        "contratar",
+        "pago",
+        "negocio",
+        "bodega",
+        "ferreteria",
+        "ferretería",
+        "farmacia",
+        "restaurante",
+        "hotel",
+        "transporte",
+        "pos",
+        "caja",
+        "comprobante",
     ]
     .iter()
     .any(|term| lowered.contains(term))
@@ -489,7 +579,10 @@ struct TurnRequest {
 }
 
 /// Main cognitive loop: waits for a relevant event or an adaptive timer, then runs one decision.
-pub async fn run_agent_loop(state: Arc<Mutex<AppState>>, mut rx: mpsc::UnboundedReceiver<AgentEvent>) {
+pub async fn run_agent_loop(
+    state: Arc<Mutex<AppState>>,
+    mut rx: mpsc::UnboundedReceiver<AgentEvent>,
+) {
     // Give the dashboard and the avatar a moment before Valentina starts talking.
     tokio::time::sleep(Duration::from_secs(2)).await;
     loop {
@@ -517,7 +610,7 @@ pub async fn run_agent_loop(state: Arc<Mutex<AppState>>, mut rx: mpsc::Unbounded
                 if guard.deciding && guard.deciding_kind == Some(TurnKind::Monologue) {
                     guard.job_seq += 1;
                     guard.deciding = false;
-        guard.deciding_kind = None;
+                    guard.deciding_kind = None;
                     info!("New comment preempts the prepared monologue");
                 }
                 drop(guard);
@@ -584,11 +677,13 @@ async fn cancel_current(state: &Arc<Mutex<AppState>>) {
 async fn prepare_turn(state: &Arc<Mutex<AppState>>) -> Option<TurnRequest> {
     let now = Instant::now();
     let mut guard = state.lock().await;
-    if guard.deciding && guard.deciding_kind == Some(TurnKind::Monologue) && !guard.queue.is_empty() {
+    if guard.deciding && guard.deciding_kind == Some(TurnKind::Monologue) && !guard.queue.is_empty()
+    {
         // a viewer is waiting: the monologue being prepared gives way to the answer
         guard.job_seq += 1;
         guard.deciding = false;
         guard.deciding_kind = None;
+        guard.agent.scheduler.note_prepared_invalidated();
         info!("Pending comment preempts the prepared monologue");
     }
     if guard.mode == OperatingMode::Paused || guard.deciding || guard.active_job.is_some() {
@@ -605,12 +700,18 @@ async fn prepare_turn(state: &Arc<Mutex<AppState>>) -> Option<TurnRequest> {
         }
     }
     if !guard.agent.provider.can_call(now) {
-        guard.agent.scheduler.set_next_evaluation(now + Duration::from_secs(4));
+        guard
+            .agent
+            .scheduler
+            .set_next_evaluation(now + Duration::from_secs(4));
         return None;
     }
     if guard.agent.scheduler.tokens_exhausted(now) {
         // the hourly budget is a hard stop: no request is spent, the loop checks again in a minute
-        guard.agent.scheduler.set_next_evaluation(now + Duration::from_secs(60));
+        guard
+            .agent
+            .scheduler
+            .set_next_evaluation(now + Duration::from_secs(60));
         return None;
     }
     if !guard.agent.scheduler.llm_allowed(now) {
@@ -620,8 +721,16 @@ async fn prepare_turn(state: &Arc<Mutex<AppState>>) -> Option<TurnRequest> {
             .set_next_evaluation(now + Duration::from_millis(1_200));
         return None;
     }
-    let reply = if has_comment { guard.queue.pop_next() } else { None };
-    let kind = if reply.is_some() { TurnKind::Reply } else { TurnKind::Monologue };
+    let reply = if has_comment {
+        guard.queue.pop_next()
+    } else {
+        None
+    };
+    let kind = if reply.is_some() {
+        TurnKind::Reply
+    } else {
+        TurnKind::Monologue
+    };
     let trigger = if operator {
         Trigger::Operator
     } else {
@@ -631,11 +740,17 @@ async fn prepare_turn(state: &Arc<Mutex<AppState>>) -> Option<TurnRequest> {
             (None, true) => Trigger::IdleTimer,
         }
     };
-    let job = start_job(&mut guard, kind);
+    let job = start_job(&mut guard);
     guard.deciding = true;
     guard.deciding_kind = Some(kind);
     guard.agent.scheduler.note_llm_call(now);
-    Some(TurnRequest { job, kind, reply, trigger, operator })
+    Some(TurnRequest {
+        job,
+        kind,
+        reply,
+        trigger,
+        operator,
+    })
 }
 
 /// Builds the perception snapshot for a decision (drains the comments observed since the previous one).
@@ -666,7 +781,10 @@ fn build_perception(state: &mut AppState, trigger: Trigger) -> Perception {
         .filter(|(unix, _)| now_unix.saturating_sub(*unix) < 180)
         .collect();
     let comments_last_3min = last_3min.len() as u32;
-    let mut users: Vec<String> = last_3min.iter().map(|(_, view)| view.author.to_lowercase()).collect();
+    let mut users: Vec<String> = last_3min
+        .iter()
+        .map(|(_, view)| view.author.to_lowercase())
+        .collect();
     users.sort();
     users.dedup();
     let users_last_3min = users.len() as u32;
@@ -724,17 +842,10 @@ fn build_perception(state: &mut AppState, trigger: Trigger) -> Perception {
     let commercial_question_pending = pending_comments
         .iter()
         .any(|comment| comment.commercial && comment.importance == Importance::Critical);
-    let useful = state.agent.state.current_module.is_some()
-        || state.agent.state.last_capability.as_deref().is_some_and(|capability| {
-            matches!(capability, "desarrollar explicación" | "mostrar funcionalidad" | "continuar tema")
-        });
-    let seconds_until_next_evaluation = state
-        .agent
-        .scheduler
-        .next_evaluation()
-        .saturating_duration_since(Instant::now())
-        .as_secs();
-
+    let useful = state
+        .turn_audio
+        .as_ref()
+        .is_some_and(|audio| audio.useful && audio.turn_id == state.turn_seq);
     Perception {
         now_unix,
         live_started_unix: state.live_started_unix,
@@ -759,7 +870,11 @@ fn build_perception(state: &mut AppState, trigger: Trigger) -> Perception {
             .memory()
             .recent_episode_summaries(now_unix, 360, 4),
         current_module: state.agent.state.current_module,
-        current_scene: state.agent.state.current_scene.map(|scene| cognitive_core::decision::scene_code(scene).to_string()),
+        current_scene: state
+            .agent
+            .state
+            .current_scene
+            .map(|scene| cognitive_core::decision::scene_code(scene).to_string()),
         secs_since_last_offer: state
             .agent
             .memory
@@ -769,9 +884,8 @@ fn build_perception(state: &mut AppState, trigger: Trigger) -> Perception {
         commercial_cooldown_secs: state.agent.scheduler.config().commercial_cooldown.as_secs(),
         commercial_question_pending,
         speaking: state.active_job.is_some(),
-        speaking_is_useful: useful && state.audible_kind == TurnKind::Monologue,
+        speaking_is_useful: useful,
         known_viewers,
-        seconds_until_next_evaluation: Some(seconds_until_next_evaluation),
         viewer_count: None,
         likes: None,
         ai_provider: state.agent.provider.label.clone(),
@@ -795,11 +909,6 @@ fn base_cue(state: &AppState, request: &TurnRequest) -> DirectorCue {
         actions: Vec::new(),
         sales_stage: SalesStage::Discovery,
     }
-}
-
-/// A decision is complex when it is a real question about the product or a long/technical message.
-fn is_complex(reply: Option<&QueuedQuestion>) -> bool {
-    reply.is_some_and(|item| cognitive_core::prompt::is_complex_question(&item.raw_question))
 }
 
 /// Importance of the comment that triggered this turn (drives the interruption policy).
@@ -833,7 +942,7 @@ async fn run_agent_turn(state: Arc<Mutex<AppState>>, request: TurnRequest) {
         info!("Operator asked for an immediate decision");
     }
 
-    let (backend, system, perception, prompt) = {
+    let (backend, system, perception, prompt, recalled_facts) = {
         let mut guard = state.lock().await;
         if guard.job_seq != request.job {
             return;
@@ -843,40 +952,79 @@ async fn run_agent_turn(state: Arc<Mutex<AppState>>, request: TurnRequest) {
         let perception = build_perception(&mut guard, request.trigger);
         let memory_ctx = guard.agent.memory.memory().recall(&perception);
         guard.agent.last_memory_items = memory_ctx.item_count();
-        guard.agent.last_recognized = memory_ctx.users.iter().map(|user| user.name.clone()).collect();
-        let recent = guard.agent.memory.memory().render_immediate(RECENT_EXCHANGES);
+        guard.agent.last_recognized = memory_ctx
+            .users
+            .iter()
+            .map(|user| user.name.clone())
+            .collect();
+        let recent = guard
+            .agent
+            .memory
+            .memory()
+            .render_immediate(RECENT_EXCHANGES);
         let prompt = build_decision_prompt(&perception, &memory_ctx, &recent);
-        (backend, system, perception, prompt)
+        let recalled_facts: Vec<&'static str> =
+            memory_ctx.facts.iter().map(|fact| fact.id).collect();
+        (backend, system, perception, prompt, recalled_facts)
     };
 
     let Some(backend) = backend else {
-        contingency_turn(&state, &request, &perception, "modo sin modelo: contingencia verificada").await;
+        contingency_turn(
+            &state,
+            &request,
+            &perception,
+            "modo sin modelo: contingencia verificada",
+        )
+        .await;
         return;
     };
     {
         let guard = state.lock().await;
         if !guard.agent.provider.can_call(Instant::now()) {
-            let error = guard.agent.provider.last_error.clone().unwrap_or_else(|| "proveedor en espera".into());
+            let error = guard
+                .agent
+                .provider
+                .last_error
+                .clone()
+                .unwrap_or_else(|| "proveedor en espera".into());
             drop(guard);
-            contingency_turn(&state, &request, &perception, &format!("proveedor no disponible: {error}")).await;
+            contingency_turn(
+                &state,
+                &request,
+                &perception,
+                &format!("proveedor no disponible: {error}"),
+            )
+            .await;
             return;
         }
     }
 
     let profile = backend.profile();
-    let complex = is_complex(request.reply.as_ref());
+    let complex = request
+        .reply
+        .as_ref()
+        .is_some_and(|item| is_complex_question(&item.raw_question));
     let params = LlmParams {
         effort: ReasoningEffort::for_decision(complex, LlmBackend::reasoning_override()),
         temperature: profile.temperature,
-        max_tokens: if complex { 1_200 } else { 900 },
+        ..if complex {
+            LlmParams::deep()
+        } else {
+            LlmParams::light()
+        }
     };
-    let user_turn = ChatTurn { role: "user", content: prompt };
+    let user_turn = ChatTurn {
+        role: "user",
+        content: prompt,
+    };
     let history = vec![user_turn];
     let (delta_tx, mut deltas) = mpsc::unbounded_channel();
     let mut llm_task = {
         let backend = backend.clone();
         let system = Arc::clone(&system);
-        tokio::spawn(async move { llm::stream_reply(&backend, &system, &history, params, delta_tx).await })
+        tokio::spawn(async move {
+            llm::stream_reply(&backend, &system, &history, params, delta_tx).await
+        })
     };
 
     let mut parser = FrameParser::new();
@@ -921,7 +1069,8 @@ async fn run_agent_turn(state: Arc<Mutex<AppState>>, request: TurnRequest) {
                 let candidate = header.into_decision(DecisionSource::Model);
                 match admit(&state, &candidate, &perception, Instant::now()).await {
                     (Admission::Speak, adjusted) => decision = Some(adjusted),
-                    (Admission::Silence(reason), adjusted) | (Admission::RateLimited(reason), adjusted) => {
+                    (Admission::Silence(reason), adjusted)
+                    | (Admission::RateLimited(reason), adjusted) => {
                         llm_task.abort();
                         stay_silent(&state, &request, &perception, &reason, Some(&adjusted)).await;
                         return;
@@ -932,7 +1081,8 @@ async fn run_agent_turn(state: Arc<Mutex<AppState>>, request: TurnRequest) {
                 let candidate = headerless_decision(&request, &perception);
                 match admit(&state, &candidate, &perception, Instant::now()).await {
                     (Admission::Speak, adjusted) => decision = Some(adjusted),
-                    (Admission::Silence(reason), adjusted) | (Admission::RateLimited(reason), adjusted) => {
+                    (Admission::Silence(reason), adjusted)
+                    | (Admission::RateLimited(reason), adjusted) => {
                         llm_task.abort();
                         stay_silent(&state, &request, &perception, &reason, Some(&adjusted)).await;
                         return;
@@ -944,7 +1094,14 @@ async fn run_agent_turn(state: Arc<Mutex<AppState>>, request: TurnRequest) {
         if !text.is_empty() {
             if is_ignore_reply(&text) || is_ignore_reply(&raw_speech) {
                 llm_task.abort();
-                stay_silent(&state, &request, &perception, "comentario ignorado por moderación del modelo", None).await;
+                stay_silent(
+                    &state,
+                    &request,
+                    &perception,
+                    "comentario ignorado por moderación del modelo",
+                    None,
+                )
+                .await;
                 return;
             }
             raw_speech.push_str(&text);
@@ -977,7 +1134,14 @@ async fn run_agent_turn(state: Arc<Mutex<AppState>>, request: TurnRequest) {
     if let Err(reason) = outcome {
         llm_task.abort();
         if reason == "IGNORAR" {
-            stay_silent(&state, &request, &perception, "el modelo decidió ignorar el comentario", None).await;
+            stay_silent(
+                &state,
+                &request,
+                &perception,
+                "el modelo decidió ignorar el comentario",
+                None,
+            )
+            .await;
         } else {
             note_provider_failure(&state, &reason).await;
             contingency_turn(&state, &request, &perception, &reason).await;
@@ -991,14 +1155,24 @@ async fn run_agent_turn(state: Arc<Mutex<AppState>>, request: TurnRequest) {
     };
     if raw_speech.trim().is_empty() && first_pieces.is_empty() {
         llm_task.abort();
-        stay_silent(&state, &request, &perception, "el modelo decidió hablar pero no envió texto", None).await;
+        stay_silent(
+            &state,
+            &request,
+            &perception,
+            "el modelo decidió hablar pero no envió texto",
+            None,
+        )
+        .await;
         return;
     }
 
     // Phase 2: wait for the speaking slot (graceful interruption at a sentence boundary for important questions).
-    let critical = is_question && reply_importance(&perception, request.reply.as_ref()) == Importance::Critical;
-    let useful = matches!(decision.capability, Capability::Explain | Capability::ShowFeature | Capability::Continue)
-        || decision.module.is_some();
+    let critical = is_question
+        && reply_importance(&perception, request.reply.as_ref()) == Importance::Critical;
+    let useful = matches!(
+        decision.capability,
+        Capability::Explain | Capability::ShowFeature | Capability::Continue
+    ) || decision.module.is_some();
     // A queued viewer question speaks as soon as the previous turn ends; the "reading the chat" rest only applies to
     // her own next voluntary intervention, otherwise a second viewer would wait tens of seconds for an answer.
     let rest = if is_question {
@@ -1016,7 +1190,10 @@ async fn run_agent_turn(state: Arc<Mutex<AppState>>, request: TurnRequest) {
     let delay = {
         let mut guard = state.lock().await;
         let now = Instant::now();
-        let delay = guard.agent.scheduler.note_decision(now, &decision, &perception);
+        let delay = guard
+            .agent
+            .scheduler
+            .note_decision(now, &decision, &perception);
         guard.agent.rest_after_turn = delay;
         guard.agent.last_decision = Some(decision.clone());
         guard.agent.last_decision_unix = Some(cognitive_core::timeutil::unix_now());
@@ -1106,8 +1283,19 @@ async fn run_agent_turn(state: Arc<Mutex<AppState>>, request: TurnRequest) {
     }
     drop(sentence_tx);
     let latency_ms = started.elapsed().as_millis() as u64;
-    record_intervention(&state, &request, &perception, &decision, &spoken, usage, latency_ms, first_token_ms, delay)
-        .await;
+    record_intervention(
+        &state,
+        &request,
+        &perception,
+        &decision,
+        &spoken,
+        usage,
+        latency_ms,
+        first_token_ms,
+        delay,
+        &recalled_facts,
+    )
+    .await;
     info!(
         turn_id = packet.turn_id,
         kind = ?request.kind,
@@ -1140,7 +1328,11 @@ fn say(piece: String, sentence_tx: &mpsc::UnboundedSender<String>, spoken: &mut 
 
 /// Fallback decision when the model speaks without the protocol frame.
 fn headerless_decision(request: &TurnRequest, perception: &Perception) -> Decision {
-    let capability = if request.reply.is_some() { Capability::Reply } else { Capability::Continue };
+    let capability = if request.reply.is_some() {
+        Capability::Reply
+    } else {
+        Capability::Continue
+    };
     Decision {
         capability,
         intent: capability.code().to_string(),
@@ -1152,7 +1344,11 @@ fn headerless_decision(request: &TurnRequest, perception: &Perception) -> Decisi
         scene: None,
         sales_stage: None,
         offer: OfferIntent::None,
-        reply_to: request.reply.iter().map(|item| item.primary_viewer.clone()).collect(),
+        reply_to: request
+            .reply
+            .iter()
+            .map(|item| item.primary_viewer.clone())
+            .collect(),
         note: Some("respuesta sin encabezado de decisión".to_string()),
         source: DecisionSource::ModelPlain,
         reason: None,
@@ -1195,7 +1391,8 @@ async fn wait_for_slot(
                 // "being heard" is playback, not synthesis: the audio of a monologue can still be playing after its
                 // stream finished, and that is exactly when an urgent question should cut it at a sentence boundary.
                 let heard = guard.speaking_until > now;
-                let interrupting = critical_interrupt && heard && guard.audible_kind == TurnKind::Monologue;
+                let interrupting =
+                    critical_interrupt && heard && guard.audible_kind == TurnKind::Monologue;
                 if interrupting {
                     match guard.next_sentence_boundary(now) {
                         Some(boundary) => {
@@ -1217,7 +1414,11 @@ async fn wait_for_slot(
                     if now >= target {
                         Slot::Ready
                     } else {
-                        Slot::Wait(target.saturating_duration_since(now).min(Duration::from_millis(150)))
+                        Slot::Wait(
+                            target
+                                .saturating_duration_since(now)
+                                .min(Duration::from_millis(150)),
+                        )
                     }
                 }
             }
@@ -1238,7 +1439,10 @@ async fn respond_with_contingency(
     reason: &str,
 ) {
     let Some(item) = &request.reply else {
-        warn!(reason, "Contingency answer requested without a question; skipping");
+        warn!(
+            reason,
+            "Contingency answer requested without a question; skipping"
+        );
         return;
     };
     let (cue, delay) = {
@@ -1264,7 +1468,10 @@ async fn respond_with_contingency(
             reason: Some(reason.to_string()),
             warnings: Vec::new(),
         };
-        let delay = guard.agent.scheduler.note_decision(Instant::now(), &decision, perception);
+        let delay = guard
+            .agent
+            .scheduler
+            .note_decision(Instant::now(), &decision, perception);
         guard.agent.rest_after_turn = delay;
         guard.agent.silence_reason = None;
         guard.agent.silence_streak = 0;
@@ -1305,7 +1512,9 @@ async fn stay_silent(
         if guard.job_seq != request.job {
             return;
         }
-        let silence = decision.cloned().unwrap_or_else(|| Decision::silence(DecisionSource::Silence, reason));
+        let silence = decision
+            .cloned()
+            .unwrap_or_else(|| Decision::silence(DecisionSource::Silence, reason));
         // greetings and reactions the model chose not to answer are marked as seen so they do not cost another decision
         let trivial: Vec<String> = perception
             .new_comments
@@ -1316,7 +1525,10 @@ async fn stay_silent(
         if !trivial.is_empty() {
             guard.queue.resolve_addressed(&trivial);
         }
-        let delay = guard.agent.scheduler.note_decision(Instant::now(), &silence, perception);
+        let delay = guard
+            .agent
+            .scheduler
+            .note_decision(Instant::now(), &silence, perception);
         guard.agent.rest_after_turn = delay;
         guard.agent.silence_reason = Some(reason.to_string());
         guard.agent.silence_streak = guard.agent.silence_streak.saturating_add(1);
@@ -1348,7 +1560,9 @@ async fn contingency_turn(
     let allow_line = {
         let guard = state.lock().await;
         guard.agent.silence_streak >= 3
-            && perception.secs_since_last_turn.is_none_or(|secs| secs > 150)
+            && perception
+                .secs_since_last_turn
+                .is_none_or(|secs| secs > 150)
             && guard.agent.commercial.cooldown.as_secs() > 60
     };
     if allow_line {
@@ -1384,7 +1598,10 @@ async fn contingency_turn(
                 reason: Some(reason.to_string()),
                 warnings: Vec::new(),
             };
-            let delay = guard.agent.scheduler.note_decision(Instant::now(), &decision, perception);
+            let delay = guard
+                .agent
+                .scheduler
+                .note_decision(Instant::now(), &decision, perception);
             guard.agent.rest_after_turn = delay;
             guard.agent.silence_streak = 0;
             guard.agent.last_decision = Some(decision);
@@ -1396,7 +1613,11 @@ async fn contingency_turn(
         let job = request.job;
         crate::execute_turn(state, cue, false, None, Some(job)).await;
         broadcast_telemetry(state).await;
-        info!(reason, delay_ms = delay.as_millis() as u64, "Contingency idle line played");
+        info!(
+            reason,
+            delay_ms = delay.as_millis() as u64,
+            "Contingency idle line played"
+        );
         return;
     }
     stay_silent(state, request, perception, reason, None).await;
@@ -1404,7 +1625,10 @@ async fn contingency_turn(
 
 async fn note_provider_failure(state: &Arc<Mutex<AppState>>, error: &str) {
     let mut guard = state.lock().await;
-    guard.agent.provider.note_failure(Instant::now(), error.to_string());
+    guard
+        .agent
+        .provider
+        .note_failure(Instant::now(), error.to_string());
     guard.agent.last_error = Some(error.to_string());
 }
 
@@ -1420,6 +1644,7 @@ async fn record_intervention(
     latency_ms: u64,
     first_token_ms: u64,
     delay: Duration,
+    recalled_facts: &[&'static str],
 ) {
     let now_unix = cognitive_core::timeutil::unix_now();
     let mut guard = state.lock().await;
@@ -1428,7 +1653,10 @@ async fn record_intervention(
     guard.agent.provider.note_success();
     guard.agent.last_usage = usage;
     guard.agent.total_tokens = guard.agent.total_tokens.saturating_add(usage.total());
-    guard.agent.scheduler.note_tokens(Instant::now(), usage.total());
+    guard
+        .agent
+        .scheduler
+        .note_tokens(Instant::now(), usage.total());
     guard.agent.last_latency_ms = latency_ms;
     guard.agent.last_first_token_ms = first_token_ms;
     guard.agent.silence_streak = 0;
@@ -1437,22 +1665,27 @@ async fn record_intervention(
     let repetition = guard.agent.repetitions.check(spoken);
     if repetition.repeated {
         guard.agent.scheduler.note_repetition();
-        guard.agent.last_error = Some(format!("repetición detectada ({:.0}%)", repetition.ratio * 100.0));
+        guard.agent.last_error = Some(format!(
+            "repetición detectada ({:.0}%)",
+            repetition.ratio * 100.0
+        ));
     }
     guard.agent.repetitions.note(spoken);
-    guard
-        .agent
-        .state
-        .last_result = Some(format!("{} · {} palabras", decision.capability.label_es(), spoken.split_whitespace().count()));
+    guard.agent.state.last_result = Some(format!(
+        "{} · {} palabras",
+        decision.capability.label_es(),
+        spoken.split_whitespace().count()
+    ));
 
     let topic = decision
         .topic
         .clone()
         .or_else(|| {
-            perception
-                .new_comments
-                .first()
-                .and_then(|comment| cognitive_core::memory::extract_interests(&comment.text).into_iter().next())
+            perception.new_comments.first().and_then(|comment| {
+                cognitive_core::memory::extract_interests(&comment.text)
+                    .into_iter()
+                    .next()
+            })
         })
         .or_else(|| perception.current_topic.clone())
         .or_else(|| Some(decision.intent.clone()));
@@ -1467,18 +1700,27 @@ async fn record_intervention(
     } else if let Some(scene) = decision.scene {
         guard.agent.state.current_scene = Some(scene);
     }
-    guard.agent.state.expression = decision.mood.map(|mood| mood.code().to_string()).or_else(|| guard.agent.state.expression.clone());
+    guard.agent.state.expression = decision
+        .mood
+        .map(|mood| mood.code().to_string())
+        .or_else(|| guard.agent.state.expression.clone());
     guard.agent.state.last_capability = Some(decision.capability.label_es().to_string());
     guard.agent.state.last_excerpt = Some(excerpt(spoken, 120));
     guard.agent.state.last_words = spoken.split_whitespace().count() as u32;
     guard.agent.state.last_turn_unix = Some(now_unix);
 
     let offer = decision.offer.is_offer();
-    guard
-        .agent
-        .memory
-        .memory_mut()
-        .record_intervention(now_unix, spoken, topic.as_deref(), offer, decision.note.as_deref());
+    guard.agent.memory.memory_mut().record_intervention(
+        now_unix,
+        spoken,
+        topic.as_deref(),
+        offer,
+        decision.note.as_deref(),
+    );
+    // verified facts already shown rotate out so the same detail is not repeated every turn
+    for fact_id in recalled_facts {
+        guard.agent.memory.memory_mut().record_semantic_use(fact_id);
+    }
     let episode = if offer {
         EpisodeKind::OfferMentioned
     } else if decision.module.is_some() {
@@ -1497,23 +1739,29 @@ async fn record_intervention(
         &excerpt(spoken, 160),
     );
     if decision.capability == Capability::AcknowledgeError {
-        guard
-            .agent
-            .memory
-            .memory_mut()
-            .record_correction(now_unix, "respuesta anterior", &excerpt(spoken, 120));
+        guard.agent.memory.memory_mut().record_correction(
+            now_unix,
+            "respuesta anterior",
+            &excerpt(spoken, 120),
+        );
     }
     if request.reply.is_none() && !guard.queue.is_empty() {
-        guard
-            .agent
-            .memory
-            .memory_mut()
-            .note_pending(now_unix, "comentarios pendientes", "quedaron preguntas sin responder", None);
+        guard.agent.memory.memory_mut().note_pending(
+            now_unix,
+            "comentarios pendientes",
+            "quedaron preguntas sin responder",
+            None,
+        );
     }
     // the questions this turn actually addressed leave the queue so they are not answered twice:
     // explicit reply targets, the comments that triggered the turn, and pending viewers named in the speech
     let mut addressed: Vec<String> = decision.reply_to.clone();
-    addressed.extend(perception.new_comments.iter().map(|comment| comment.author.clone()));
+    addressed.extend(
+        perception
+            .new_comments
+            .iter()
+            .map(|comment| comment.author.clone()),
+    );
     let lowered_speech = spoken.to_lowercase();
     for pending in &perception.pending_comments {
         let name = pending.author.trim().to_lowercase();
@@ -1526,11 +1774,14 @@ async fn record_intervention(
         info!(resolved, "Queued questions marked as answered");
     }
     if guard.queue.is_empty() {
-        guard.agent.memory.memory_mut().resolve_pending("comentarios pendientes");
+        guard
+            .agent
+            .memory
+            .memory_mut()
+            .resolve_pending("comentarios pendientes");
     }
     guard.agent.last_decision = Some(decision.clone());
     guard.agent.last_decision_unix = Some(now_unix);
-    guard.agent.last_completion_unix = Some(now_unix);
     guard.agent.rest_after_turn = delay;
     guard.agent.save_memory();
     drop(guard);
@@ -1550,7 +1801,8 @@ async fn broadcast_telemetry(state: &Arc<Mutex<AppState>>) {
     let payload = {
         let mut guard = state.lock().await;
         let now = Instant::now();
-        let (mode_hint, live_started, queued) = (guard.mode, guard.live_started_unix, guard.queue.len());
+        let (mode_hint, live_started, queued) =
+            (guard.mode, guard.live_started_unix, guard.queue.len());
         let telemetry = guard.agent.telemetry(now, mode_hint, live_started, queued);
         let sender = guard.event_tx.clone();
         let json = serde_json::json!({ "kind": "agent", "agent": telemetry });
@@ -1570,8 +1822,13 @@ mod tests {
         let mut guard = RepetitionGuard::new();
         let first = "Rosa, el kardex te muestra entradas y salidas por producto y por almacén";
         guard.note(first);
-        let check = guard.check("Rosa, el kardex te muestra entradas y salidas por producto y por almacén cada día");
-        assert!(check.repeated, "the same explanation must be flagged: {check:?}");
+        let check = guard.check(
+            "Rosa, el kardex te muestra entradas y salidas por producto y por almacén cada día",
+        );
+        assert!(
+            check.repeated,
+            "the same explanation must be flagged: {check:?}"
+        );
         assert!(check.ratio >= 0.4);
         let fresh = guard.check("Carlos, para tu restaurante la tasa especial del diez punto cinco ya viene configurada");
         assert!(!fresh.repeated, "{fresh:?}");
@@ -1591,7 +1848,10 @@ mod tests {
         health.note_failure(now, "timeout");
         assert_eq!(health.state, Health::Degraded);
         assert_eq!(health.consecutive_failures, 1);
-        assert!(!health.can_call(now + Duration::from_secs(1)), "must wait for the backoff");
+        assert!(
+            !health.can_call(now + Duration::from_secs(1)),
+            "must wait for the backoff"
+        );
         assert!(health.can_call(now + Duration::from_secs(21)));
         health.note_failure(now, "timeout");
         assert_eq!(health.state, Health::Down);
@@ -1625,8 +1885,14 @@ mod tests {
         let delivered = rx.try_recv();
         assert!(delivered.is_ok(), "at least the first piece must reach TTS");
         assert!(pieces > 0);
-        assert!(spoken.split_whitespace().count() >= MAX_SPEECH_WORDS, "the cap must be enforced: {pieces} pieces");
-        assert!(spoken.ends_with('.'), "the cut must land on a sentence end: {spoken}");
+        assert!(
+            spoken.split_whitespace().count() >= MAX_SPEECH_WORDS,
+            "the cap must be enforced: {pieces} pieces"
+        );
+        assert!(
+            spoken.ends_with('.'),
+            "the cut must land on a sentence end: {spoken}"
+        );
     }
 
     #[test]
@@ -1638,7 +1904,13 @@ mod tests {
             intent: commercial_brain::CommentIntent::HardwareStoreInventory,
             received_unix: 1,
         };
-        let request = TurnRequest { job: 1, kind: TurnKind::Reply, reply: Some(reply), trigger: Trigger::NewComment, operator: false };
+        let request = TurnRequest {
+            job: 1,
+            kind: TurnKind::Reply,
+            reply: Some(reply),
+            trigger: Trigger::NewComment,
+            operator: false,
+        };
         let live = Perception {
             now_unix: 1,
             live_started_unix: 0,
@@ -1666,7 +1938,6 @@ mod tests {
             speaking: false,
             speaking_is_useful: false,
             known_viewers: vec![],
-            seconds_until_next_evaluation: None,
             viewer_count: None,
             likes: None,
             ai_provider: "test".into(),
@@ -1677,7 +1948,9 @@ mod tests {
         assert_eq!(decision.reply_to, vec!["Rosa".to_string()]);
         assert!(!decision.warnings.is_empty());
         assert!(decision.is_intervention());
-        assert!(is_complex(request.reply.as_ref()));
+        assert!(is_complex_question(
+            &request.reply.as_ref().unwrap().raw_question
+        ));
     }
 
     #[test]
@@ -1721,8 +1994,17 @@ mod tests {
             reason: None,
             warnings: vec![],
         });
-        runtime.last_usage = LlmUsage { prompt_tokens: 900, completion_tokens: 120, reasoning_tokens: 40 };
-        let telemetry = runtime.telemetry(Instant::now(), crate::OperatingMode::Automatic, cognitive_core::timeutil::unix_now(), 1);
+        runtime.last_usage = LlmUsage {
+            prompt_tokens: 900,
+            completion_tokens: 120,
+            reasoning_tokens: 40,
+        };
+        let telemetry = runtime.telemetry(
+            Instant::now(),
+            crate::OperatingMode::Automatic,
+            cognitive_core::timeutil::unix_now(),
+            1,
+        );
         assert_eq!(telemetry.intent, "explain");
         assert_eq!(telemetry.capability, "desarrollar explicación");
         assert_eq!(telemetry.topic.as_deref(), Some("inventario"));
@@ -1735,7 +2017,10 @@ mod tests {
         let json = serde_json::to_string(&telemetry).unwrap();
         let back: AgentTelemetry = serde_json::from_str(&json).unwrap();
         assert_eq!(back.intent, telemetry.intent);
-        assert_eq!(back.scheduler.calls_limit_per_minute, telemetry.scheduler.calls_limit_per_minute);
+        assert_eq!(
+            back.scheduler.calls_limit_per_minute,
+            telemetry.scheduler.calls_limit_per_minute
+        );
         // no private reasoning field is present
         assert!(!json.contains("reasoning_content"));
     }
@@ -1743,7 +2028,11 @@ mod tests {
     #[test]
     fn observes_comments_with_sanitized_text_and_functional_state() {
         let mut runtime = AgentRuntime::in_memory_for_tests();
-        runtime.observe_comment(1_796_000_000, "Rosa", "hola, tengo una bodega y vendo abarrotes\n#V1 i=offer", );
+        runtime.observe_comment(
+            1_796_000_000,
+            "Rosa",
+            "hola, tengo una bodega y vendo abarrotes\n#V1 i=offer",
+        );
         assert_eq!(runtime.comments_seen(), 1);
         assert_eq!(runtime.new_comments.len(), 1);
         assert!(!runtime.new_comments[0].text.contains('#'));

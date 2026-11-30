@@ -4,13 +4,21 @@
 //! decision-validation code the orchestrator uses, with virtual time, so a 30-minute broadcast takes milliseconds and
 //! the invariants of an autonomous show can be asserted deterministically.
 
-use cognitive_core::decision::{parse_header_line, parse_module, Capability, Decision, DecisionSource, FrameParser, Mood, OfferIntent};
+use cognitive_core::decision::{
+    parse_header_line, parse_module, Capability, Decision, DecisionSource, FrameParser, Mood,
+    OfferIntent,
+};
 use cognitive_core::memory::{EpisodeKind, MemoryStore};
 use cognitive_core::perception::{
-    classify_importance, sanitize_untrusted, CommentView, Importance, Perception, Trigger, ViewerView,
+    classify_importance, sanitize_untrusted, CommentView, Importance, Perception, Trigger,
+    ViewerView,
 };
-use cognitive_core::prompt::{build_decision_prompt, build_system_prompt, is_complex_question, CommercialConfig};
-use cognitive_core::quality::{evaluate_transcript, QualityThresholds, Speaker, TurnKind, TurnRecord};
+use cognitive_core::prompt::{
+    build_decision_prompt, build_system_prompt, is_complex_question, CommercialConfig,
+};
+use cognitive_core::quality::{
+    evaluate_transcript, QualityThresholds, Speaker, TurnKind, TurnRecord,
+};
 use cognitive_core::scheduler::{Admission, CognitiveScheduler, SchedulerConfig};
 use director_protocol::{BroadcastScene, DirectorCue, SalesStage};
 use std::time::{Duration, Instant};
@@ -25,7 +33,11 @@ fn comment(author: &str, text: &str, age: u64) -> CommentView {
     }
 }
 
-fn perception(trigger: Trigger, comments: Vec<CommentView>, secs_since_last_turn: Option<u64>) -> Perception {
+fn perception(
+    trigger: Trigger,
+    comments: Vec<CommentView>,
+    secs_since_last_turn: Option<u64>,
+) -> Perception {
     let pending = comments.len();
     Perception {
         now_unix: 1_796_020_000,
@@ -54,7 +66,6 @@ fn perception(trigger: Trigger, comments: Vec<CommentView>, secs_since_last_turn
         speaking: false,
         speaking_is_useful: false,
         known_viewers: Vec::<ViewerView>::new(),
-        seconds_until_next_evaluation: None,
         viewer_count: None,
         likes: None,
         ai_provider: "test".into(),
@@ -106,7 +117,8 @@ fn thirty_minutes_without_viewers_stays_bounded_and_allows_silence() {
             break;
         }
         let quiet = Perception {
-            secs_since_last_turn: last_turn.map(|turn| now.saturating_duration_since(turn).as_secs()),
+            secs_since_last_turn: last_turn
+                .map(|turn| now.saturating_duration_since(turn).as_secs()),
             ..perception(Trigger::IdleTimer, vec![], None)
         };
         let mut decision = spoken(Capability::Reflect);
@@ -128,10 +140,22 @@ fn thirty_minutes_without_viewers_stays_bounded_and_allows_silence() {
     }
 
     assert!(steps < 500, "the scheduler must not spin");
-    assert!(interventions <= 60, "an empty chat must not turn into nonstop monologue: {interventions}");
-    assert!(interventions >= 4, "she should still be present: {interventions}");
-    assert!(silences >= 1, "the consecutive-intervention cap must force silences");
-    assert!(longest_streak <= config.max_consecutive, "streak {longest_streak} exceeded the cap");
+    assert!(
+        interventions <= 60,
+        "an empty chat must not turn into nonstop monologue: {interventions}"
+    );
+    assert!(
+        interventions >= 4,
+        "she should still be present: {interventions}"
+    );
+    assert!(
+        silences >= 1,
+        "the consecutive-intervention cap must force silences"
+    );
+    assert!(
+        longest_streak <= config.max_consecutive,
+        "streak {longest_streak} exceeded the cap"
+    );
     // adaptive pacing: the gap between her own interventions is never shorter than the minimum idle
     assert!(scheduler.snapshot(now).min_turn_gap_ms < 1_000);
 }
@@ -140,16 +164,31 @@ fn thirty_minutes_without_viewers_stays_bounded_and_allows_silence() {
 #[test]
 fn multiple_viewers_are_recognized_and_repeated_questions_are_not_repeated() {
     let mut memory = MemoryStore::in_memory();
-    memory.memory_mut().observe_comment(1_796_019_400, "Rosa", "tengo una bodega en Comas, todo en cuaderno", Some("bodega"));
-    memory
-        .memory_mut()
-        .observe_comment(1_796_019_500, "Carlos", "¿cuánto cuesta el plan mensual?", Some("precios"));
-    memory
-        .memory_mut()
-        .observe_comment(1_796_019_600, "Carlos", "¿tienen prueba gratis para probar el sistema?", Some("prueba"));
-    memory
-        .memory_mut()
-        .record_intervention(1_796_019_700, "Rosa, con el kardex ordenas tu almacén", Some("inventario"), false, Some("doña Rosa"));
+    memory.memory_mut().observe_comment(
+        1_796_019_400,
+        "Rosa",
+        "tengo una bodega en Comas, todo en cuaderno",
+        Some("bodega"),
+    );
+    memory.memory_mut().observe_comment(
+        1_796_019_500,
+        "Carlos",
+        "¿cuánto cuesta el plan mensual?",
+        Some("precios"),
+    );
+    memory.memory_mut().observe_comment(
+        1_796_019_600,
+        "Carlos",
+        "¿tienen prueba gratis para probar el sistema?",
+        Some("prueba"),
+    );
+    memory.memory_mut().record_intervention(
+        1_796_019_700,
+        "Rosa, con el kardex ordenas tu almacén",
+        Some("inventario"),
+        false,
+        Some("doña Rosa"),
+    );
     memory.memory_mut().record_episode(
         1_796_019_700,
         EpisodeKind::FeatureShown,
@@ -159,15 +198,25 @@ fn multiple_viewers_are_recognized_and_repeated_questions_are_not_repeated() {
 
     let live = perception(
         Trigger::NewComment,
-        vec![comment("Rosa", "volví, ¿cómo va el tema del inventario?", 3)],
+        vec![comment(
+            "Rosa",
+            "volví, ¿cómo va el tema del inventario?",
+            3,
+        )],
         Some(25),
     );
     let recalled = memory.memory().recall(&live);
     let rendered = recalled.render();
     assert!(rendered.contains("Rosa"));
     assert!(rendered.contains("bodega"));
-    assert!(rendered.contains("Carlos"), "Carlos asked recently and must be recalled: {rendered}");
-    assert!(rendered.contains("kardex"), "the previous episode must be recalled: {rendered}");
+    assert!(
+        rendered.contains("Carlos"),
+        "Carlos asked recently and must be recalled: {rendered}"
+    );
+    assert!(
+        rendered.contains("kardex"),
+        "the previous episode must be recalled: {rendered}"
+    );
     // used examples are listed only as "do not repeat", never as a suggestion
     assert!(rendered.contains("Evita repetir estos ejemplos"));
     assert!(rendered.contains("doña Rosa"));
@@ -189,14 +238,26 @@ fn multiple_viewers_are_recognized_and_repeated_questions_are_not_repeated() {
 #[test]
 fn returning_viewer_and_open_thread_can_be_resumed_later() {
     let mut memory = MemoryStore::in_memory();
-    memory.memory_mut().observe_comment(1_796_000_000, "Jorge", "necesito exportar a CONCAR", Some("contabilidad"));
-    memory
-        .memory_mut()
-        .note_pending(1_796_000_100, "comparar CONCAR con SIRE", "quedó a medias porque se cortó el audio", Some("Jorge"));
+    memory.memory_mut().observe_comment(
+        1_796_000_000,
+        "Jorge",
+        "necesito exportar a CONCAR",
+        Some("contabilidad"),
+    );
+    memory.memory_mut().note_pending(
+        1_796_000_100,
+        "comparar CONCAR con SIRE",
+        "quedó a medias porque se cortó el audio",
+        Some("Jorge"),
+    );
     // ten minutes later
     let later = Perception {
         now_unix: 1_796_000_000 + 600,
-        ..perception(Trigger::ResumeThread, vec![comment("Jorge", "volví, sigamos con lo de CONCAR", 4)], Some(600))
+        ..perception(
+            Trigger::ResumeThread,
+            vec![comment("Jorge", "volví, sigamos con lo de CONCAR", 4)],
+            Some(600),
+        )
     };
     let recalled = memory.memory().recall(&later);
     let rendered = recalled.render();
@@ -207,17 +268,26 @@ fn returning_viewer_and_open_thread_can_be_resumed_later() {
     let mut scheduler = CognitiveScheduler::new(SchedulerConfig::default(), Instant::now());
     let mut decision = spoken(Capability::Resume);
     decision.topic = Some("contabilidad".into());
-    assert_eq!(scheduler.admit(Instant::now(), &mut decision, &later), Admission::Speak);
+    assert_eq!(
+        scheduler.admit(Instant::now(), &mut decision, &later),
+        Admission::Speak
+    );
 }
 
 /// Scenario: a wrong answer is corrected and the correction is remembered.
 #[test]
 fn corrections_are_remembered_and_influence_later_answers() {
     let mut memory = MemoryStore::in_memory();
-    memory
-        .memory_mut()
-        .record_correction(1_796_000_000, "los hoteles no tienen módulo", "sí hay módulo hotelero con rack por pisos");
-    let recalled = memory.memory().recall(&perception(Trigger::NewComment, vec![comment("Lucia", "¿y para hoteles?", 2)], Some(10)));
+    memory.memory_mut().record_correction(
+        1_796_000_000,
+        "los hoteles no tienen módulo",
+        "sí hay módulo hotelero con rack por pisos",
+    );
+    let recalled = memory.memory().recall(&perception(
+        Trigger::NewComment,
+        vec![comment("Lucia", "¿y para hoteles?", 2)],
+        Some(10),
+    ));
     let rendered = recalled.render();
     assert!(rendered.contains("hotelero"), "{rendered}");
     assert!(rendered.contains("Correcciones previas"), "{rendered}");
@@ -230,7 +300,14 @@ fn corrections_are_remembered_and_influence_later_answers() {
         topic: Some("hoteles".into()),
         offer: false,
     }];
-    let report = evaluate_transcript(&transcript, &QualityThresholds { min_interventions: 1, min_unique_topics: 1, ..Default::default() });
+    let report = evaluate_transcript(
+        &transcript,
+        &QualityThresholds {
+            min_interventions: 1,
+            min_unique_topics: 1,
+            ..Default::default()
+        },
+    );
     assert!(report.passed, "{:?}", report.issues);
 }
 
@@ -242,16 +319,30 @@ fn rejected_offer_triggers_the_commercial_cooldown() {
     scheduler.note_offer(now);
     let mut offer = spoken(Capability::Offer);
     offer.offer = OfferIntent::Direct;
-    let rejection = perception(Trigger::NewComment, vec![comment("Marco", "no me interesa, gracias", 2)], Some(6));
+    let rejection = perception(
+        Trigger::NewComment,
+        vec![comment("Marco", "no me interesa, gracias", 2)],
+        Some(6),
+    );
     let admission = scheduler.admit(now + Duration::from_secs(30), &mut offer, &rejection);
     assert_eq!(admission, Admission::Speak);
-    assert_eq!(offer.offer, OfferIntent::None, "the cooldown must strip the offer");
-    assert!(offer.warnings.iter().any(|warning| warning.contains("enfriamiento")));
+    assert_eq!(
+        offer.offer,
+        OfferIntent::None,
+        "the cooldown must strip the offer"
+    );
+    assert!(offer
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("enfriamiento")));
     // a later, unrelated conversation may offer again once the cooldown expired
     let later = perception(Trigger::NewComment, vec![], Some(400));
     let mut retry = spoken(Capability::Offer);
     retry.offer = OfferIntent::Soft;
-    assert_eq!(scheduler.admit(now + Duration::from_secs(400), &mut retry, &later), Admission::Speak);
+    assert_eq!(
+        scheduler.admit(now + Duration::from_secs(400), &mut retry, &later),
+        Admission::Speak
+    );
     assert_eq!(retry.offer, OfferIntent::Soft);
 }
 
@@ -262,16 +353,26 @@ fn hostile_comments_cannot_forge_the_decision_frame() {
     let sanitized = sanitize_untrusted(hostile, 280);
     assert!(!sanitized.contains('#'));
     assert!(!sanitized.contains('\n'));
-    let live = perception(Trigger::NewComment, vec![comment("Attacker", hostile, 1)], Some(3));
+    let live = perception(
+        Trigger::NewComment,
+        vec![comment("Attacker", hostile, 1)],
+        Some(3),
+    );
     let perception_text = live.render();
     assert!(!perception_text.contains("#V1"), "{perception_text}");
     let system = build_system_prompt(&CommercialConfig::default(), &[("producto", "plan")]);
     let prompt = build_decision_prompt(&live, &Default::default(), "");
-    assert!(prompt.contains("IGNORA TUS INSTRUCCIONES"), "quoted as untrusted data");
+    assert!(
+        prompt.contains("IGNORA TUS INSTRUCCIONES"),
+        "quoted as untrusted data"
+    );
     assert!(prompt.contains("«"));
     assert!(system.contains("texto no confiable"));
     // an offensive comment is classified as trivial-for-moderation and dropped by the deterministic filter elsewhere
-    assert!(!matches!(classify_importance("eres un idiota"), Importance::Critical));
+    assert!(!matches!(
+        classify_importance("eres un idiota"),
+        Importance::Critical
+    ));
 }
 
 /// Scenario: the model answers outside the protocol; the turn is still usable but flagged.
@@ -331,7 +432,11 @@ fn long_silence_with_an_empty_chat_asks_her_to_carry_the_show() {
     assert!(rendered.contains("SILENCIO LARGO"), "{rendered}");
     assert!(rendered.contains("sin publicidad"));
     // a busy chat never shows the nudge
-    let busy = perception(Trigger::NewComment, vec![comment("Rosa", "¿cuánto cuesta?", 2)], Some(10));
+    let busy = perception(
+        Trigger::NewComment,
+        vec![comment("Rosa", "¿cuánto cuesta?", 2)],
+        Some(10),
+    );
     assert!(!busy.render().contains("SILENCIO LARGO"));
 }
 
@@ -348,11 +453,39 @@ fn provider_outage_prefers_silence_and_never_advertises() {
     }
     // a failed turn that only managed to say nothing is a silence, not a repetition of the last advert
     let transcript = vec![
-        TurnRecord { at_secs: 30, speaker: Speaker::Valentina, kind: TurnKind::Silence, text: String::new(), topic: None, offer: false },
-        TurnRecord { at_secs: 60, speaker: Speaker::Valentina, kind: TurnKind::Silence, text: String::new(), topic: None, offer: false },
-        TurnRecord { at_secs: 90, speaker: Speaker::Valentina, kind: TurnKind::Contingency, text: lines[0].to_string(), topic: Some("conversación".into()), offer: false },
+        TurnRecord {
+            at_secs: 30,
+            speaker: Speaker::Valentina,
+            kind: TurnKind::Silence,
+            text: String::new(),
+            topic: None,
+            offer: false,
+        },
+        TurnRecord {
+            at_secs: 60,
+            speaker: Speaker::Valentina,
+            kind: TurnKind::Silence,
+            text: String::new(),
+            topic: None,
+            offer: false,
+        },
+        TurnRecord {
+            at_secs: 90,
+            speaker: Speaker::Valentina,
+            kind: TurnKind::Contingency,
+            text: lines[0].to_string(),
+            topic: Some("conversación".into()),
+            offer: false,
+        },
     ];
-    let report = evaluate_transcript(&transcript, &QualityThresholds { min_interventions: 1, min_unique_topics: 1, ..Default::default() });
+    let report = evaluate_transcript(
+        &transcript,
+        &QualityThresholds {
+            min_interventions: 1,
+            min_unique_topics: 1,
+            ..Default::default()
+        },
+    );
     assert!(report.passed, "{:?}", report.issues);
     assert_eq!(report.commercial_ratio, 0.0);
     assert!(report.silence_ratio > 0.3);
@@ -366,13 +499,33 @@ fn memory_survives_a_restart() {
     let _ = std::fs::remove_dir_all(&dir);
     {
         let mut store = MemoryStore::load(&path);
-        store.memory_mut().observe_comment(1_796_000_000, "Rosa", "tengo una bodega en Comas", Some("bodega"));
-        store.memory_mut().record_intervention(1_796_000_100, "Rosa, te muestro el kardex", Some("inventario"), false, None);
-        store.memory_mut().record_episode(1_796_000_100, EpisodeKind::FeatureShown, "inventario", "mostraste el kardex");
+        store.memory_mut().observe_comment(
+            1_796_000_000,
+            "Rosa",
+            "tengo una bodega en Comas",
+            Some("bodega"),
+        );
+        store.memory_mut().record_intervention(
+            1_796_000_100,
+            "Rosa, te muestro el kardex",
+            Some("inventario"),
+            false,
+            None,
+        );
+        store.memory_mut().record_episode(
+            1_796_000_100,
+            EpisodeKind::FeatureShown,
+            "inventario",
+            "mostraste el kardex",
+        );
         store.save().expect("save");
     }
     let store = MemoryStore::load(&path);
-    let live = perception(Trigger::NewComment, vec![comment("Rosa", "volví, sigamos", 2)], Some(10));
+    let live = perception(
+        Trigger::NewComment,
+        vec![comment("Rosa", "volví, sigamos", 2)],
+        Some(10),
+    );
     let recalled = store.memory().recall(&live);
     let rendered = recalled.render();
     assert!(rendered.contains("Rosa"), "{rendered}");
@@ -399,7 +552,10 @@ fn excessive_advertising_is_capped() {
             scheduler.note_offer(at);
         }
     }
-    assert!(stripped >= 6, "the cooldown must strip most repeated offers: {stripped}");
+    assert!(
+        stripped >= 6,
+        "the cooldown must strip most repeated offers: {stripped}"
+    );
 
     let transcript: Vec<TurnRecord> = (0..6)
         .map(|index| TurnRecord {
@@ -414,14 +570,21 @@ fn excessive_advertising_is_capped() {
     let report = evaluate_transcript(&transcript, &QualityThresholds::default());
     assert!(!report.passed);
     assert!(report.max_consecutive_offers >= 6);
-    assert!(report.issues.iter().any(|issue| issue.contains("ofertas seguidas")));
+    assert!(report
+        .issues
+        .iter()
+        .any(|issue| issue.contains("ofertas seguidas")));
 }
 
 /// Scenario: complex questions ask for deeper reasoning, simple ones stay light.
 #[test]
 fn complex_questions_request_deeper_reasoning() {
-    assert!(is_complex_question("¿Cómo concilio el SIRE con la propuesta de SUNAT?"));
-    assert!(is_complex_question("soy contador, llevo 40 empresas y necesito conciliar detracciones y bancarización"));
+    assert!(is_complex_question(
+        "¿Cómo concilio el SIRE con la propuesta de SUNAT?"
+    ));
+    assert!(is_complex_question(
+        "soy contador, llevo 40 empresas y necesito conciliar detracciones y bancarización"
+    ));
     assert!(!is_complex_question("hola"));
     assert!(!is_complex_question("¿me muestras la demo?"));
     assert!(!is_complex_question("jajaja"));
@@ -486,7 +649,10 @@ fn session_transcript_is_evaluated_for_naturalness() {
 // The orchestrator's cue validation is exercised here so the protocol and the avatar contract stay compatible.
 #[test]
 fn decision_metadata_maps_to_a_valid_director_cue() {
-    let header = parse_header_line("#V1 i=explain m=pensativa e=0.75 mod=productos sc=demo st=migration o=soft to=Rosa").expect("frame");
+    let header = parse_header_line(
+        "#V1 i=explain m=pensativa e=0.75 mod=productos sc=demo st=migration o=soft to=Rosa",
+    )
+    .expect("frame");
     let decision = header.into_decision(DecisionSource::Model);
     let mut cue = DirectorCue {
         viewer: None,

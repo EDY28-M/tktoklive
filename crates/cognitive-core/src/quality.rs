@@ -169,14 +169,20 @@ fn normalize(text: &str) -> String {
 }
 
 fn words(text: &str) -> Vec<String> {
-    normalize(text).split_whitespace().map(str::to_string).collect()
+    normalize(text)
+        .split_whitespace()
+        .map(str::to_string)
+        .collect()
 }
 
 fn ngrams(tokens: &[String], size: usize) -> Vec<String> {
     if tokens.len() < size {
         return Vec::new();
     }
-    tokens.windows(size).map(|window| window.join(" ")).collect()
+    tokens
+        .windows(size)
+        .map(|window| window.join(" "))
+        .collect()
 }
 
 /// Runs the naturalness checks over a full session transcript.
@@ -185,14 +191,37 @@ pub fn evaluate_transcript(turns: &[TurnRecord], thresholds: &QualityThresholds)
         .iter()
         .filter(|turn| turn.speaker == Speaker::Valentina && turn.kind != TurnKind::Silence)
         .collect();
-    let replies = interventions.iter().filter(|turn| turn.kind == TurnKind::Reply).count();
-    let monologues = interventions.iter().filter(|turn| turn.kind == TurnKind::Monologue).count();
-    let silences = turns.iter().filter(|turn| turn.speaker == Speaker::Valentina && turn.kind == TurnKind::Silence).count();
-    let contingencies = turns.iter().filter(|turn| turn.kind == TurnKind::Contingency).count();
+    let replies = interventions
+        .iter()
+        .filter(|turn| turn.kind == TurnKind::Reply)
+        .count();
+    let monologues = interventions
+        .iter()
+        .filter(|turn| turn.kind == TurnKind::Monologue)
+        .count();
+    let silences = turns
+        .iter()
+        .filter(|turn| turn.speaker == Speaker::Valentina && turn.kind == TurnKind::Silence)
+        .count();
+    let contingencies = turns
+        .iter()
+        .filter(|turn| turn.kind == TurnKind::Contingency)
+        .count();
 
-    let total_words: usize = interventions.iter().map(|turn| words(&turn.text).len()).sum();
-    let avg_words = if interventions.is_empty() { 0.0 } else { total_words as f32 / interventions.len() as f32 };
-    let max_words = interventions.iter().map(|turn| words(&turn.text).len()).max().unwrap_or(0);
+    let total_words: usize = interventions
+        .iter()
+        .map(|turn| words(&turn.text).len())
+        .sum();
+    let avg_words = if interventions.is_empty() {
+        0.0
+    } else {
+        total_words as f32 / interventions.len() as f32
+    };
+    let max_words = interventions
+        .iter()
+        .map(|turn| words(&turn.text).len())
+        .max()
+        .unwrap_or(0);
 
     let question_end = interventions
         .iter()
@@ -214,11 +243,23 @@ pub fn evaluate_transcript(turns: &[TurnRecord], thresholds: &QualityThresholds)
             *seen.entry(gram).or_insert(0) += 1;
         }
     }
-    let mut duplicates: Vec<(String, u32)> = seen.into_iter().filter(|(_, count)| *count > 1).collect();
+    let mut duplicates: Vec<(String, u32)> =
+        seen.into_iter().filter(|(_, count)| *count > 1).collect();
     duplicates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let duplicate_ngrams: Vec<String> = duplicates.iter().take(5).map(|(gram, _)| gram.clone()).collect();
-    let repeated_tokens: usize = duplicates.iter().map(|(gram, count)| gram.split_whitespace().count() * (*count as usize)).sum();
-    let repeated_ngram_ratio = if all_tokens == 0 { 0.0 } else { repeated_tokens as f32 / all_tokens as f32 };
+    let duplicate_ngrams: Vec<String> = duplicates
+        .iter()
+        .take(5)
+        .map(|(gram, _)| gram.clone())
+        .collect();
+    let repeated_tokens: usize = duplicates
+        .iter()
+        .map(|(gram, count)| gram.split_whitespace().count() * (*count as usize))
+        .sum();
+    let repeated_ngram_ratio = if all_tokens == 0 {
+        0.0
+    } else {
+        repeated_tokens as f32 / all_tokens as f32
+    };
 
     // Whole-explanation repetition: 5-gram Jaccard similarity between interventions (shared jargon alone is not
     // an issue; explaining the same thing again in the same words is).
@@ -252,7 +293,14 @@ pub fn evaluate_transcript(turns: &[TurnRecord], thresholds: &QualityThresholds)
     let repeated_turns: Vec<String> = similar_pairs
         .iter()
         .take(3)
-        .map(|(left, right, similarity)| format!("intervenciones {} y {} ({:.0}% similares)", left + 1, right + 1, similarity * 100.0))
+        .map(|(left, right, similarity)| {
+            format!(
+                "intervenciones {} y {} ({:.0}% similares)",
+                left + 1,
+                right + 1,
+                similarity * 100.0
+            )
+        })
         .collect();
 
     // Repeated openings ("mira,", "oye,", "bueno,", "claro,").
@@ -264,7 +312,11 @@ pub fn evaluate_transcript(turns: &[TurnRecord], thresholds: &QualityThresholds)
             *openings.entry(opening.join(" ")).or_insert(0) += 1;
         }
     }
-    let mut repeated_openings: Vec<String> = openings.into_iter().filter(|(_, count)| *count > 2).map(|(gram, _)| gram).collect();
+    let mut repeated_openings: Vec<String> = openings
+        .into_iter()
+        .filter(|(_, count)| *count > 2)
+        .map(|(gram, _)| gram)
+        .collect();
     repeated_openings.sort();
     repeated_openings.truncate(4);
 
@@ -282,14 +334,27 @@ pub fn evaluate_transcript(turns: &[TurnRecord], thresholds: &QualityThresholds)
     // Commercial density and back-to-back offers.
     let commercial = interventions
         .iter()
-        .filter(|turn| turn.offer || {
-            let normalized = normalize(&turn.text);
-            ["whatsapp", "noventa y nueve", "soles al mes", "prueba gratis", "descuento", "oferta"]
+        .filter(|turn| {
+            turn.offer || {
+                let normalized = normalize(&turn.text);
+                [
+                    "whatsapp",
+                    "noventa y nueve",
+                    "soles al mes",
+                    "prueba gratis",
+                    "descuento",
+                    "oferta",
+                ]
                 .iter()
                 .any(|needle| normalized.contains(needle))
+            }
         })
         .count();
-    let commercial_ratio = if interventions.is_empty() { 0.0 } else { commercial as f32 / interventions.len() as f32 };
+    let commercial_ratio = if interventions.is_empty() {
+        0.0
+    } else {
+        commercial as f32 / interventions.len() as f32
+    };
     let mut max_consecutive_offers = 0_u32;
     let mut streak = 0_u32;
     for turn in &interventions {
@@ -316,22 +381,35 @@ pub fn evaluate_transcript(turns: &[TurnRecord], thresholds: &QualityThresholds)
         }
     }
 
-    let mut topics: Vec<&str> = interventions.iter().filter_map(|turn| turn.topic.as_deref()).collect();
+    let mut topics: Vec<&str> = interventions
+        .iter()
+        .filter_map(|turn| turn.topic.as_deref())
+        .collect();
     topics.sort_unstable();
     topics.dedup();
     let unique_topics = topics.len();
 
     let denominator = interventions.len() + silences;
-    let silence_ratio = if denominator == 0 { 0.0 } else { silences as f32 / denominator as f32 };
+    let silence_ratio = if denominator == 0 {
+        0.0
+    } else {
+        silences as f32 / denominator as f32
+    };
 
     let personal = interventions
         .iter()
         .filter(|turn| {
             let normalized = normalize(&turn.text);
-            PERSONAL_EXPERIENCE_MARKERS.iter().any(|marker| normalized.contains(marker))
+            PERSONAL_EXPERIENCE_MARKERS
+                .iter()
+                .any(|marker| normalized.contains(marker))
         })
         .count();
-    let personal_experience_ratio = if interventions.is_empty() { 0.0 } else { personal as f32 / interventions.len() as f32 };
+    let personal_experience_ratio = if interventions.is_empty() {
+        0.0
+    } else {
+        personal as f32 / interventions.len() as f32
+    };
 
     let mut issues = Vec::new();
     if interventions.len() < thresholds.min_interventions {
@@ -342,10 +420,14 @@ pub fn evaluate_transcript(turns: &[TurnRecord], thresholds: &QualityThresholds)
         ));
     }
     if avg_words > thresholds.max_avg_words {
-        issues.push(format!("intervenciones demasiado largas en promedio ({avg_words:.1} palabras)"));
+        issues.push(format!(
+            "intervenciones demasiado largas en promedio ({avg_words:.1} palabras)"
+        ));
     }
     if max_words > thresholds.max_words_per_turn {
-        issues.push(format!("una intervención excede {max_words} palabras: {max_words}"));
+        issues.push(format!(
+            "una intervención excede {max_words} palabras: {max_words}"
+        ));
     }
     if question_end_ratio > thresholds.max_question_ratio {
         issues.push(format!(
@@ -363,13 +445,22 @@ pub fn evaluate_transcript(turns: &[TurnRecord], thresholds: &QualityThresholds)
         ));
     }
     if !template_hits.is_empty() {
-        issues.push(format!("frases de plantilla detectadas: {}", template_hits.join(", ")));
+        issues.push(format!(
+            "frases de plantilla detectadas: {}",
+            template_hits.join(", ")
+        ));
     }
     if !repeated_openings.is_empty() {
-        issues.push(format!("aperturas repetidas: {}", repeated_openings.join(" | ")));
+        issues.push(format!(
+            "aperturas repetidas: {}",
+            repeated_openings.join(" | ")
+        ));
     }
     if commercial_ratio > thresholds.max_commercial_ratio {
-        issues.push(format!("densidad comercial excesiva ({:.0}%)", commercial_ratio * 100.0));
+        issues.push(format!(
+            "densidad comercial excesiva ({:.0}%)",
+            commercial_ratio * 100.0
+        ));
     }
     if max_consecutive_offers > thresholds.max_consecutive_offers {
         issues.push(format!("{max_consecutive_offers} ofertas seguidas"));
@@ -379,7 +470,9 @@ pub fn evaluate_transcript(turns: &[TurnRecord], thresholds: &QualityThresholds)
             "monopoliza la palabra: {max_consecutive_interventions} intervenciones seguidas sin respuesta"
         ));
     }
-    if interventions.len() >= thresholds.min_interventions && unique_topics < thresholds.min_unique_topics {
+    if interventions.len() >= thresholds.min_interventions
+        && unique_topics < thresholds.min_unique_topics
+    {
         issues.push(format!(
             "poca variedad temática ({unique_topics} temas en {} intervenciones)",
             interventions.len()
@@ -485,15 +578,27 @@ mod tests {
         }
         let report = evaluate_transcript(&transcript, &QualityThresholds::default());
         assert!(!report.passed);
-        assert!(!report.template_hits.is_empty(), "template phrases must be detected");
+        assert!(
+            !report.template_hits.is_empty(),
+            "template phrases must be detected"
+        );
         assert!(report.commercial_ratio > 0.35);
         assert!(report.max_consecutive_offers > 2);
         assert!(report.max_consecutive_interventions > 8);
         assert!(report.repeated_ngram_ratio > 0.2);
         assert!(report.repeated_turn_ratio > 0.5);
-        assert!(report.issues.iter().any(|issue| issue.contains("explica lo mismo")));
-        assert!(report.issues.iter().any(|issue| issue.contains("plantilla")));
-        assert!(report.issues.iter().any(|issue| issue.contains("comercial")));
+        assert!(report
+            .issues
+            .iter()
+            .any(|issue| issue.contains("explica lo mismo")));
+        assert!(report
+            .issues
+            .iter()
+            .any(|issue| issue.contains("plantilla")));
+        assert!(report
+            .issues
+            .iter()
+            .any(|issue| issue.contains("comercial")));
     }
 
     #[test]
@@ -502,29 +607,77 @@ mod tests {
             turn(5, TurnKind::Reply, "Jorge, el SIRE genera el RVIE y lo compara contra la propuesta de SUNAT sin bajar nada a Excel.", "sire", false),
             turn(40, TurnKind::Reply, "Carbajal, con cuarenta empresas cada una entra a su portal aislado y su RVIE se compara por separado con la propuesta de SUNAT.", "sire", false),
         ];
-        let report = evaluate_transcript(&same_topic, &QualityThresholds { min_interventions: 1, min_unique_topics: 1, ..Default::default() });
-        assert_eq!(report.repeated_turn_ratio, 0.0, "shared product vocabulary must not be flagged: {:?}", report.repeated_turns);
+        let report = evaluate_transcript(
+            &same_topic,
+            &QualityThresholds {
+                min_interventions: 1,
+                min_unique_topics: 1,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            report.repeated_turn_ratio, 0.0,
+            "shared product vocabulary must not be flagged: {:?}",
+            report.repeated_turns
+        );
 
         let repeated = vec![
             turn(5, TurnKind::Reply, "Jorge, el SIRE genera el RVIE y lo compara contra la propuesta de SUNAT sin bajar nada a Excel.", "sire", false),
             turn(40, TurnKind::Reply, "Jorge, el SIRE genera el RVIE y lo compara contra la propuesta de SUNAT sin bajar nada a Excel.", "sire", false),
         ];
-        let report = evaluate_transcript(&repeated, &QualityThresholds { min_interventions: 1, min_unique_topics: 1, ..Default::default() });
+        let report = evaluate_transcript(
+            &repeated,
+            &QualityThresholds {
+                min_interventions: 1,
+                min_unique_topics: 1,
+                ..Default::default()
+            },
+        );
         assert!(report.repeated_turn_ratio > 0.9);
-        assert!(report.issues.iter().any(|issue| issue.contains("explica lo mismo")));
+        assert!(report
+            .issues
+            .iter()
+            .any(|issue| issue.contains("explica lo mismo")));
     }
 
     #[test]
     fn flags_fabricated_personal_experiences() {
         let transcript = vec![
-            turn(5, TurnKind::Monologue, "Cuando yo era niña mi mamá tenía una bodega y me pasó lo mismo.", "bodega", false),
-            turn(20, TurnKind::Monologue, "Además en mi familia me contaban que la caja nunca cuadraba.", "caja", false),
-            turn(40, TurnKind::Monologue, "Por eso el sistema te ordena el inventario sin drama.", "inventario", false),
-            turn(60, TurnKind::Monologue, "Y eso te deja tiempo para lo importante, que es el cliente.", "ventas", false),
+            turn(
+                5,
+                TurnKind::Monologue,
+                "Cuando yo era niña mi mamá tenía una bodega y me pasó lo mismo.",
+                "bodega",
+                false,
+            ),
+            turn(
+                20,
+                TurnKind::Monologue,
+                "Además en mi familia me contaban que la caja nunca cuadraba.",
+                "caja",
+                false,
+            ),
+            turn(
+                40,
+                TurnKind::Monologue,
+                "Por eso el sistema te ordena el inventario sin drama.",
+                "inventario",
+                false,
+            ),
+            turn(
+                60,
+                TurnKind::Monologue,
+                "Y eso te deja tiempo para lo importante, que es el cliente.",
+                "ventas",
+                false,
+            ),
         ];
         let report = evaluate_transcript(&transcript, &QualityThresholds::default());
         assert!(report.personal_experience_ratio > 0.25);
-        assert!(report.issues.iter().any(|issue| issue.contains("vivencias")));
+        assert!(report
+            .issues
+            .iter()
+            .any(|issue| issue.contains("vivencias")));
     }
 
     #[test]

@@ -73,15 +73,27 @@ pub struct LlmParams {
 
 impl LlmParams {
     pub const fn light() -> Self {
-        Self { effort: ReasoningEffort::Low, temperature: 0.95, max_tokens: 700 }
+        Self {
+            effort: ReasoningEffort::Low,
+            temperature: 0.95,
+            max_tokens: 700,
+        }
     }
 
     pub const fn deep() -> Self {
-        Self { effort: ReasoningEffort::High, temperature: 0.95, max_tokens: 1_100 }
+        Self {
+            effort: ReasoningEffort::High,
+            temperature: 0.95,
+            max_tokens: 1_100,
+        }
     }
 
     pub const fn warm_up() -> Self {
-        Self { effort: ReasoningEffort::Low, temperature: 0.0, max_tokens: 8 }
+        Self {
+            effort: ReasoningEffort::Low,
+            temperature: 0.0,
+            max_tokens: 8,
+        }
     }
 }
 
@@ -118,17 +130,30 @@ impl LlmUsage {
 #[derive(Debug, Clone)]
 pub enum LlmBackend {
     /// OpenAI-compatible /chat/completions (OpenCode Go by default).
-    OpenAiCompatible { base_url: String, api_key: String, model: String, session: String },
-    Anthropic { api_key: String, model: String },
-    Ollama { base_url: String, model: String },
+    OpenAiCompatible {
+        base_url: String,
+        api_key: String,
+        model: String,
+        session: String,
+    },
+    Anthropic {
+        api_key: String,
+        model: String,
+    },
+    Ollama {
+        base_url: String,
+        model: String,
+    },
 }
 
 fn env_flag(key: &str) -> Option<bool> {
-    env::var(key).ok().and_then(|value| match value.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" | "si" | "sí" => Some(true),
-        "0" | "false" | "no" => Some(false),
-        _ => None,
-    })
+    env::var(key)
+        .ok()
+        .and_then(|value| match value.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" | "si" | "sí" => Some(true),
+            "0" | "false" | "no" => Some(false),
+            _ => None,
+        })
 }
 
 fn env_secs(key: &str, default: Duration) -> Duration {
@@ -143,7 +168,12 @@ impl LlmBackend {
     /// `LLM_PROVIDER=opencode|anthropic|ollama|rules`. A provider whose key is missing falls back to the local Ollama
     /// model; unset picks the first configured of OpenCode, Anthropic, Ollama. `rules` keeps the scripted contingencies.
     pub fn from_env() -> Option<Self> {
-        let var = |k: &str| env::var(k).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+        let var = |k: &str| {
+            env::var(k)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
         let provider = var("LLM_PROVIDER").unwrap_or_default().to_ascii_lowercase();
         let opencode = || {
             var("OPENCODE_API_KEY").map(|api_key| LlmBackend::OpenAiCompatible {
@@ -151,7 +181,11 @@ impl LlmBackend {
                 api_key,
                 model: var("OPENCODE_MODEL").unwrap_or_else(|| DEFAULT_OPENCODE_MODEL.into()),
                 // OpenCode Go asks for one stable session header per conversation: one per live session here
-                session: format!("valentina-live-{}-{}", std::process::id(), chrono_like_now()),
+                session: format!(
+                    "valentina-live-{}-{}",
+                    std::process::id(),
+                    chrono_like_now()
+                ),
             })
         };
         let anthropic = || {
@@ -175,7 +209,9 @@ impl LlmBackend {
 
     pub fn label(&self) -> String {
         match self {
-            LlmBackend::OpenAiCompatible { model, base_url, .. } if base_url.contains("opencode.ai") => {
+            LlmBackend::OpenAiCompatible {
+                model, base_url, ..
+            } if base_url.contains("opencode.ai") => {
                 format!("opencode/{model}")
             }
             LlmBackend::OpenAiCompatible { model, .. } => format!("openai-compatible/{model}"),
@@ -187,14 +223,34 @@ impl LlmBackend {
     /// Provider capabilities and timeouts, overridable from the environment.
     pub fn profile(&self) -> ProviderProfile {
         let label = self.label();
-        let (supports_reasoning, max_context_tokens, first_sentence, request_timeout, temperature) = match self {
-            LlmBackend::OpenAiCompatible { base_url, .. } => {
-                let reasoning = env_flag("LLM_SUPPORTS_REASONING").unwrap_or_else(|| base_url.contains("opencode.ai"));
-                (reasoning, 128_000, Duration::from_secs(12), Duration::from_secs(35), 0.95)
-            }
-            LlmBackend::Anthropic { .. } => (true, 200_000, Duration::from_secs(14), Duration::from_secs(40), 0.9),
-            LlmBackend::Ollama { .. } => (false, OLLAMA_NUM_CTX as usize, Duration::from_secs(45), Duration::from_secs(90), 0.6),
-        };
+        let (supports_reasoning, max_context_tokens, first_sentence, request_timeout, temperature) =
+            match self {
+                LlmBackend::OpenAiCompatible { base_url, .. } => {
+                    let reasoning = env_flag("LLM_SUPPORTS_REASONING")
+                        .unwrap_or_else(|| base_url.contains("opencode.ai"));
+                    (
+                        reasoning,
+                        128_000,
+                        Duration::from_secs(12),
+                        Duration::from_secs(35),
+                        0.95,
+                    )
+                }
+                LlmBackend::Anthropic { .. } => (
+                    true,
+                    200_000,
+                    Duration::from_secs(14),
+                    Duration::from_secs(40),
+                    0.9,
+                ),
+                LlmBackend::Ollama { .. } => (
+                    false,
+                    OLLAMA_NUM_CTX as usize,
+                    Duration::from_secs(45),
+                    Duration::from_secs(90),
+                    0.6,
+                ),
+            };
         ProviderProfile {
             label,
             supports_reasoning,
@@ -211,7 +267,9 @@ impl LlmBackend {
 
     /// Reasoning override configured by the operator (`LLM_REASONING=auto|low|medium|high`).
     pub fn reasoning_override() -> Option<ReasoningEffort> {
-        env::var("LLM_REASONING").ok().and_then(|value| ReasoningEffort::parse(&value))
+        env::var("LLM_REASONING")
+            .ok()
+            .and_then(|value| ReasoningEffort::parse(&value))
     }
 }
 
@@ -248,12 +306,13 @@ fn curl_quote(value: &str) -> String {
 
 /// Spawns `curl` for a streaming POST; the returned child has stdout piped and is killed when dropped.
 /// `error_body`: on HTTP errors keep the body on stdout (JSON APIs); off for binary audio, so error JSON never reaches
-/// the PCM stream.
+/// the PCM stream. `max_time` is the provider-specific hard timeout (a stalled connection cannot hang a turn).
 pub async fn spawn_curl_post(
     url: &str,
     headers: &[String],
     body: &str,
     error_body: bool,
+    max_time: Duration,
 ) -> Result<tokio::process::Child, String> {
     let mut config = format!("url = {}\nrequest = \"POST\"\n", curl_quote(url));
     for h in headers {
@@ -261,7 +320,19 @@ pub async fn spawn_curl_post(
     }
     config.push_str(&format!("data-binary = {}\n", curl_quote(body)));
     let mut child = Command::new("curl")
-        .args(["-sS", "--no-buffer", if error_body { "--fail-with-body" } else { "--fail" }, "--config", "-"])
+        .args([
+            "-sS",
+            "--no-buffer",
+            if error_body {
+                "--fail-with-body"
+            } else {
+                "--fail"
+            },
+            "--max-time",
+            &format!("{:.0}", max_time.as_secs_f64().max(1.0)),
+            "--config",
+            "-",
+        ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -269,7 +340,10 @@ pub async fn spawn_curl_post(
         .spawn()
         .map_err(|e| format!("failed to spawn curl: {e}"))?;
     let mut stdin = child.stdin.take().ok_or("curl stdin unavailable")?;
-    stdin.write_all(config.as_bytes()).await.map_err(|e| format!("curl config write failed: {e}"))?;
+    stdin
+        .write_all(config.as_bytes())
+        .await
+        .map_err(|e| format!("curl config write failed: {e}"))?;
     drop(stdin);
     Ok(child)
 }
@@ -282,11 +356,22 @@ fn request(
     stream: bool,
 ) -> (String, Vec<String>, String) {
     let profile = backend.profile();
-    let temperature = profile.temperature.max(params.temperature.min(profile.temperature.max(0.2)));
+    let temperature = profile
+        .temperature
+        .max(params.temperature.min(profile.temperature.max(0.2)));
     match backend {
-        LlmBackend::OpenAiCompatible { base_url, api_key, model, session } => {
+        LlmBackend::OpenAiCompatible {
+            base_url,
+            api_key,
+            model,
+            session,
+        } => {
             let mut messages = vec![serde_json::json!({ "role": "system", "content": system })];
-            messages.extend(history.iter().map(|t| serde_json::json!({ "role": t.role, "content": t.content })));
+            messages.extend(
+                history
+                    .iter()
+                    .map(|t| serde_json::json!({ "role": t.role, "content": t.content })),
+            );
             let mut body = serde_json::json!({
                 "model": model,
                 "stream": stream,
@@ -338,7 +423,11 @@ fn request(
         }
         LlmBackend::Ollama { base_url, model } => {
             let mut messages = vec![serde_json::json!({ "role": "system", "content": system })];
-            messages.extend(history.iter().map(|t| serde_json::json!({ "role": t.role, "content": t.content })));
+            messages.extend(
+                history
+                    .iter()
+                    .map(|t| serde_json::json!({ "role": t.role, "content": t.content })),
+            );
             let body = serde_json::json!({
                 "model": model,
                 "stream": stream,
@@ -368,17 +457,26 @@ pub async fn stream_reply(
     params: LlmParams,
     tx: mpsc::UnboundedSender<String>,
 ) -> Result<LlmUsage, String> {
+    let profile = backend.profile();
     let (url, headers, body) = request(backend, system, history, params, true);
-    let mut child = spawn_curl_post(&url, &headers, &body, true).await?;
+    let mut child = spawn_curl_post(&url, &headers, &body, true, profile.request_timeout).await?;
     let stdout = child.stdout.take().ok_or("curl stdout unavailable")?;
     let mut lines = BufReader::new(stdout).lines();
     let mut unparsed = String::new();
     let mut api_error: Option<String> = None;
     let mut usage = LlmUsage::default();
 
-    while let Some(line) = lines.next_line().await.map_err(|e| format!("LLM stream read failed: {e}"))? {
+    while let Some(line) = lines
+        .next_line()
+        .await
+        .map_err(|e| format!("LLM stream read failed: {e}"))?
+    {
         let line = line.trim();
-        if line.is_empty() || line.starts_with("event:") || line.starts_with(':') || line == "data: [DONE]" {
+        if line.is_empty()
+            || line.starts_with("event:")
+            || line.starts_with(':')
+            || line == "data: [DONE]"
+        {
             continue;
         }
         let json = line.strip_prefix("data:").map(str::trim).unwrap_or(line);
@@ -390,13 +488,21 @@ pub async fn stream_reply(
         };
         let delta = match backend {
             LlmBackend::OpenAiCompatible { .. } => {
-                if let Some(err) = value["error"]["message"].as_str().or(value["error"].as_str()) {
+                if let Some(err) = value["error"]["message"]
+                    .as_str()
+                    .or(value["error"].as_str())
+                {
                     api_error = Some(err.to_string());
                 }
                 if let Some(reported) = value.get("usage").filter(|usage| !usage.is_null()) {
-                    usage.prompt_tokens = reported["prompt_tokens"].as_u64().unwrap_or(usage.prompt_tokens);
-                    usage.completion_tokens = reported["completion_tokens"].as_u64().unwrap_or(usage.completion_tokens);
-                    usage.reasoning_tokens = reported["completion_tokens_details"]["reasoning_tokens"]
+                    usage.prompt_tokens = reported["prompt_tokens"]
+                        .as_u64()
+                        .unwrap_or(usage.prompt_tokens);
+                    usage.completion_tokens = reported["completion_tokens"]
+                        .as_u64()
+                        .unwrap_or(usage.completion_tokens);
+                    usage.reasoning_tokens = reported["completion_tokens_details"]
+                        ["reasoning_tokens"]
                         .as_u64()
                         .unwrap_or(usage.reasoning_tokens);
                 }
@@ -408,8 +514,12 @@ pub async fn stream_reply(
                     api_error = Some(err.to_string());
                 }
                 if value["done"].as_bool().unwrap_or(false) {
-                    usage.prompt_tokens = value["prompt_eval_count"].as_u64().unwrap_or(usage.prompt_tokens);
-                    usage.completion_tokens = value["eval_count"].as_u64().unwrap_or(usage.completion_tokens);
+                    usage.prompt_tokens = value["prompt_eval_count"]
+                        .as_u64()
+                        .unwrap_or(usage.prompt_tokens);
+                    usage.completion_tokens = value["eval_count"]
+                        .as_u64()
+                        .unwrap_or(usage.completion_tokens);
                 }
                 value["message"]["content"].as_str()
             }
@@ -436,11 +546,16 @@ pub async fn stream_reply(
                     None
                 }
                 Some("error") => {
-                    api_error = Some(value["error"]["message"].as_str().unwrap_or("unknown API error").to_string());
+                    api_error = Some(
+                        value["error"]["message"]
+                            .as_str()
+                            .unwrap_or("unknown API error")
+                            .to_string(),
+                    );
                     None
                 }
                 _ => None,
-            }
+            },
         };
         if let Some(text) = delta.filter(|t| !t.is_empty()) {
             if tx.send(text.to_string()).is_err() {
@@ -449,7 +564,10 @@ pub async fn stream_reply(
         }
     }
 
-    let output = child.wait_with_output().await.map_err(|e| format!("curl wait failed: {e}"))?;
+    let output = child
+        .wait_with_output()
+        .await
+        .map_err(|e| format!("curl wait failed: {e}"))?;
     if let Some(err) = api_error {
         return Err(err);
     }
@@ -467,10 +585,17 @@ pub async fn stream_reply(
 pub async fn warm_up(backend: &LlmBackend, system: &str) -> Result<(), String> {
     // One cheap request fills the provider's prompt cache with the (large) byte-stable system prompt, so the first
     // viewer comment does not pay the cold prefill and fall into the contingency path.
-    let history = [ChatTurn { role: "user", content: "Hola".into() }];
+    let history = [ChatTurn {
+        role: "user",
+        content: "Hola".into(),
+    }];
+    let profile = backend.profile();
     let (url, headers, body) = request(backend, system, &history, LlmParams::warm_up(), false);
-    let child = spawn_curl_post(&url, &headers, &body, true).await?;
-    let output = child.wait_with_output().await.map_err(|e| format!("curl wait failed: {e}"))?;
+    let child = spawn_curl_post(&url, &headers, &body, true, profile.request_timeout).await?;
+    let output = child
+        .wait_with_output()
+        .await
+        .map_err(|e| format!("curl wait failed: {e}"))?;
     if output.status.success() {
         Ok(())
     } else {
@@ -485,7 +610,9 @@ pub async fn warm_up(backend: &LlmBackend, system: &str) -> Result<(), String> {
 /// Spoken form of phone numbers: TTS would read "973601133" as a nine-digit amount.
 /// Any run of 9 digits (optionally grouped by spaces) is read digit by digit in groups of three.
 pub fn for_voice(text: &str) -> String {
-    const DIGITS: [&str; 10] = ["cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve"];
+    const DIGITS: [&str; 10] = [
+        "cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve",
+    ];
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len() + 32);
     let mut i = 0;
@@ -496,7 +623,11 @@ pub fn for_voice(text: &str) -> String {
                 if chars[j].is_ascii_digit() {
                     digits.push(chars[j]);
                     j += 1;
-                } else if chars[j] == ' ' && j + 1 < chars.len() && chars[j + 1].is_ascii_digit() && digits.len() < 9 {
+                } else if chars[j] == ' '
+                    && j + 1 < chars.len()
+                    && chars[j + 1].is_ascii_digit()
+                    && digits.len() < 9
+                {
                     j += 1;
                 } else {
                     break;
@@ -505,7 +636,13 @@ pub fn for_voice(text: &str) -> String {
             if digits.len() == 9 {
                 let words: Vec<String> = digits
                     .chunks(3)
-                    .map(|group| group.iter().map(|d| DIGITS[d.to_digit(10).unwrap() as usize]).collect::<Vec<_>>().join(" "))
+                    .map(|group| {
+                        group
+                            .iter()
+                            .map(|d| DIGITS[(*d as u8 - b'0') as usize])
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
                     .collect();
                 out.push_str(&words.join(", "));
                 i = j;
@@ -528,7 +665,7 @@ pub fn is_foreign_script(text: &str) -> bool {
             | 0x3040..=0x30FF    // Hiragana, Katakana
             | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF // CJK
             | 0xAC00..=0xD7AF    // Hangul
-            | 0xFF00..=0xFFEF)   // full-width forms
+            | 0xFF00..=0xFFEF) // full-width forms
     })
 }
 
@@ -581,8 +718,10 @@ pub fn speakable(text: &str) -> String {
     let cleaned: String = text
         .chars()
         .filter(|&c| {
-            !matches!(c, '*' | '#' | '`' | '_' | '~' | '|' | '<' | '>' | '[' | ']' | '{' | '}')
-                && !matches!(c as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0xFE0F | 0x200D)
+            !matches!(
+                c,
+                '*' | '#' | '`' | '_' | '~' | '|' | '<' | '>' | '[' | ']' | '{' | '}'
+            ) && !matches!(c as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0xFE0F | 0x200D)
         })
         .collect();
     cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -684,7 +823,9 @@ mod tests {
             for_voice("Escribe al 973 601 133 o al 973601133, son 99 soles."),
             "Escribe al nueve siete tres, seis cero uno, uno tres tres o al nueve siete tres, seis cero uno, uno tres tres, son 99 soles."
         );
-        assert!(!is_foreign_script("¡Hola Rosa! Argentina ganó, ¿qué tal? Ñandú, pingüino."));
+        assert!(!is_foreign_script(
+            "¡Hola Rosa! Argentina ganó, ¿qué tal? Ñandú, pingüino."
+        ));
     }
 
     #[test]
@@ -698,8 +839,14 @@ mod tests {
     fn maps_reasoning_effort_to_provider_hints_and_adapts_complexity() {
         assert_eq!(ReasoningEffort::parse("ALTO"), Some(ReasoningEffort::High));
         assert_eq!(ReasoningEffort::parse("auto"), None);
-        assert_eq!(ReasoningEffort::for_decision(true, None), ReasoningEffort::High);
-        assert_eq!(ReasoningEffort::for_decision(false, None), ReasoningEffort::Low);
+        assert_eq!(
+            ReasoningEffort::for_decision(true, None),
+            ReasoningEffort::High
+        );
+        assert_eq!(
+            ReasoningEffort::for_decision(false, None),
+            ReasoningEffort::Low
+        );
         assert_eq!(
             ReasoningEffort::for_decision(false, Some(ReasoningEffort::High)),
             ReasoningEffort::High
@@ -722,7 +869,10 @@ mod tests {
         assert_eq!(json["stream_options"]["include_usage"], true);
         assert_eq!(json["max_tokens"], 1_100);
 
-        let ollama = LlmBackend::Ollama { base_url: "http://127.0.0.1:11434".into(), model: "qwen2.5:7b".into() };
+        let ollama = LlmBackend::Ollama {
+            base_url: "http://127.0.0.1:11434".into(),
+            model: "qwen2.5:7b".into(),
+        };
         assert!(!ollama.profile().supports_reasoning);
         let (_, _, body) = request(&ollama, "sys", &[], LlmParams::deep(), true);
         let json: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -733,7 +883,11 @@ mod tests {
 
     #[test]
     fn usage_totals_include_prompt_and_completion_tokens() {
-        let usage = LlmUsage { prompt_tokens: 1_200, completion_tokens: 80, reasoning_tokens: 40 };
+        let usage = LlmUsage {
+            prompt_tokens: 1_200,
+            completion_tokens: 80,
+            reasoning_tokens: 40,
+        };
         assert_eq!(usage.total(), 1_280);
         assert_eq!(LlmUsage::default().total(), 0);
     }

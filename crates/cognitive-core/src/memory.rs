@@ -156,7 +156,11 @@ impl MemoryStore {
         };
         match std::fs::metadata(&path) {
             Ok(meta) if meta.len() > MAX_FILE_BYTES => {
-                store.load_warning = Some(format!("memoria en {} excede {} bytes; se ignora", path.display(), MAX_FILE_BYTES));
+                store.load_warning = Some(format!(
+                    "memoria en {} excede {} bytes; se ignora",
+                    path.display(),
+                    MAX_FILE_BYTES
+                ));
             }
             Ok(_) => match std::fs::read_to_string(&path) {
                 Ok(raw) => match serde_json::from_str::<Memory>(&raw) {
@@ -164,9 +168,14 @@ impl MemoryStore {
                         store.memory = memory;
                         store.memory.trim();
                     }
-                    Err(err) => store.load_warning = Some(format!("memoria ilegible en {}: {err}", path.display())),
+                    Err(err) => {
+                        store.load_warning =
+                            Some(format!("memoria ilegible en {}: {err}", path.display()))
+                    }
                 },
-                Err(err) => store.load_warning = Some(format!("no se pudo leer {}: {err}", path.display())),
+                Err(err) => {
+                    store.load_warning = Some(format!("no se pudo leer {}: {err}", path.display()))
+                }
             },
             Err(_) => { /* first run: no snapshot yet */ }
         }
@@ -279,7 +288,11 @@ impl Memory {
             return;
         }
         let author = sanitize_untrusted(author, 32);
-        let author = if author.is_empty() { "Espectador".to_string() } else { author };
+        let author = if author.is_empty() {
+            "Espectador".to_string()
+        } else {
+            author
+        };
         self.immediate.push_back(Exchange {
             unix,
             role: Role::Viewer,
@@ -287,11 +300,14 @@ impl Memory {
             text: clean_text.clone(),
             topic: topic.map(str::to_string),
         });
-        let profile = self.users.entry(author.clone()).or_insert_with(|| UserProfile {
-            name: author.clone(),
-            first_seen: unix,
-            ..Default::default()
-        });
+        let profile = self
+            .users
+            .entry(author.clone())
+            .or_insert_with(|| UserProfile {
+                name: author.clone(),
+                first_seen: unix,
+                ..Default::default()
+            });
         profile.last_seen = unix;
         profile.turns += 1;
         for interest in extract_interests(&clean_text) {
@@ -303,7 +319,9 @@ impl Memory {
             profile.business = Some(business);
         }
         if clean_text.contains('?') || clean_text.contains('¿') {
-            profile.last_questions.push_back(clean_text.chars().take(140).collect());
+            profile
+                .last_questions
+                .push_back(clean_text.chars().take(140).collect());
         }
         self.trim();
     }
@@ -335,7 +353,10 @@ impl Memory {
         if let Some(example) = example {
             let example = sanitize_untrusted(example, 120);
             if !example.is_empty() {
-                self.used_examples.push_back(ExampleUse { unix, text: example });
+                self.used_examples.push_back(ExampleUse {
+                    unix,
+                    text: example,
+                });
             }
         }
         self.trim();
@@ -358,7 +379,11 @@ impl Memory {
         if topic.is_empty() {
             return;
         }
-        if self.pending.iter().any(|p| p.topic.eq_ignore_ascii_case(&topic)) {
+        if self
+            .pending
+            .iter()
+            .any(|p| p.topic.eq_ignore_ascii_case(&topic))
+        {
             return;
         }
         self.pending.push_back(PendingThread {
@@ -372,7 +397,8 @@ impl Memory {
 
     /// Removes a pending thread once it was picked up.
     pub fn resolve_pending(&mut self, topic: &str) {
-        self.pending.retain(|p| !p.topic.eq_ignore_ascii_case(topic));
+        self.pending
+            .retain(|p| !p.topic.eq_ignore_ascii_case(topic));
     }
 
     /// Registers a correction so Valentina does not flip back to the wrong answer.
@@ -403,7 +429,12 @@ impl Memory {
     }
 
     /// Short summaries of what was explained in the last few minutes (anti-repetition signal).
-    pub fn recent_episode_summaries(&self, now: u64, window_secs: u64, limit: usize) -> Vec<String> {
+    pub fn recent_episode_summaries(
+        &self,
+        now: u64,
+        window_secs: u64,
+        limit: usize,
+    ) -> Vec<String> {
         self.episodes
             .iter()
             .rev()
@@ -436,7 +467,11 @@ impl Memory {
     pub fn recall(&self, perception: &Perception) -> MemoryContext {
         let now = perception.now_unix;
         let mut query = String::new();
-        for comment in perception.new_comments.iter().chain(perception.pending_comments.iter()) {
+        for comment in perception
+            .new_comments
+            .iter()
+            .chain(perception.pending_comments.iter())
+        {
             query.push(' ');
             query.push_str(&comment.text.to_lowercase());
         }
@@ -458,7 +493,11 @@ impl Memory {
             if recent_names.contains(&profile.name.to_lowercase()) {
                 score += 4;
             }
-            if let Some(comment) = perception.new_comments.iter().find(|c| c.author.eq_ignore_ascii_case(&profile.name)) {
+            if let Some(comment) = perception
+                .new_comments
+                .iter()
+                .find(|c| c.author.eq_ignore_ascii_case(&profile.name))
+            {
                 score += 2 + (profile.turns.min(6) as i32);
                 if comment.commercial {
                     score += 1;
@@ -497,7 +536,15 @@ impl Memory {
                 .filter(|token| query_tokens.contains(token))
                 .count() as i32;
             let age = now.saturating_sub(episode.unix);
-            let recency = if age < 600 { 3 } else if age < 1_800 { 2 } else if age < 4_800 { 1 } else { 0 };
+            let recency = if age < 600 {
+                3
+            } else if age < 1_800 {
+                2
+            } else if age < 4_800 {
+                1
+            } else {
+                0
+            };
             let score = overlap * 2 + recency;
             if score > 0 {
                 episodes.push((score, episode));
@@ -528,15 +575,23 @@ impl Memory {
             })
             .collect();
 
-        let examples: Vec<String> = self.used_examples.iter().rev().take(5).map(|e| e.text.clone()).collect();
+        let examples: Vec<String> = self
+            .used_examples
+            .iter()
+            .rev()
+            .take(5)
+            .map(|e| e.text.clone())
+            .collect();
 
         let facts: Vec<FactMemory> = verified_facts(&query_tokens, &self.semantic_uses, 2)
             .into_iter()
-            .map(|fact| FactMemory { id: fact.id, text: fact.text })
+            .map(|fact| FactMemory {
+                id: fact.id,
+                text: fact.text,
+            })
             .collect();
 
         MemoryContext {
-            turns: self.turns,
             users,
             episodes,
             pending,
@@ -547,7 +602,10 @@ impl Memory {
                 .iter()
                 .rev()
                 .take(2)
-                .map(|c| CorrectionMemory { wrong: c.wrong.clone(), right: c.right.clone() })
+                .map(|c| CorrectionMemory {
+                    wrong: c.wrong.clone(),
+                    right: c.right.clone(),
+                })
                 .collect(),
             last_offer_secs: self.last_offer().map(|offer| now.saturating_sub(offer)),
             item_count: self.item_count(),
@@ -558,7 +616,6 @@ impl Memory {
 /// What the model gets to see about the memory: a bounded, rendered selection.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MemoryContext {
-    pub turns: u64,
     pub users: Vec<ViewerMemory>,
     pub episodes: Vec<EpisodeMemory>,
     pub pending: Vec<PendingMemory>,
@@ -643,7 +700,10 @@ impl MemoryContext {
                     if let Some(question) = &user.last_question {
                         line.push_str(&format!("; preguntó: {question}"));
                     }
-                    line.push_str(&format!("; última vez hace {}", duration_es(user.last_seen_secs)));
+                    line.push_str(&format!(
+                        "; última vez hace {}",
+                        duration_es(user.last_seen_secs)
+                    ));
                     line
                 })
                 .collect();
@@ -653,7 +713,13 @@ impl MemoryContext {
             let list: Vec<String> = self
                 .episodes
                 .iter()
-                .map(|episode| format!("(hace {}) {}", duration_es(episode.ago_secs), episode.summary))
+                .map(|episode| {
+                    format!(
+                        "(hace {}) {}",
+                        duration_es(episode.ago_secs),
+                        episode.summary
+                    )
+                })
                 .collect();
             out.push_str(&format!("- Lo que ya pasó: {}.\n", list.join(" | ")));
         }
@@ -669,7 +735,10 @@ impl MemoryContext {
                     line
                 })
                 .collect();
-            out.push_str(&format!("- Conversaciones abiertas: {}.\n", list.join(" | ")));
+            out.push_str(&format!(
+                "- Conversaciones abiertas: {}.\n",
+                list.join(" | ")
+            ));
         }
         if !self.corrections.is_empty() {
             let list: Vec<String> = self
@@ -685,13 +754,22 @@ impl MemoryContext {
                 .iter()
                 .map(|fact| fact.text.trim_end_matches('.'))
                 .collect();
-            out.push_str(&format!("- Datos verificados útiles: {}.\n", list.join(" | ")));
+            out.push_str(&format!(
+                "- Datos verificados útiles: {}.\n",
+                list.join(" | ")
+            ));
         }
         if !self.examples.is_empty() {
-            out.push_str(&format!("- Evita repetir estos ejemplos: {}.\n", self.examples.join(" | ")));
+            out.push_str(&format!(
+                "- Evita repetir estos ejemplos: {}.\n",
+                self.examples.join(" | ")
+            ));
         }
         if let Some(secs) = self.last_offer_secs {
-            out.push_str(&format!("- Última mención comercial: hace {}.\n", duration_es(secs)));
+            out.push_str(&format!(
+                "- Última mención comercial: hace {}.\n",
+                duration_es(secs)
+            ));
         }
         if out.chars().count() > MAX_CONTEXT_CHARS {
             let clipped: String = out.chars().take(MAX_CONTEXT_CHARS).collect();
@@ -702,28 +780,96 @@ impl MemoryContext {
 }
 
 fn tokenize(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_alphanumeric() && c != 'ñ' && c != 'á' && c != 'é' && c != 'í' && c != 'ó' && c != 'ú')
-        .filter(|token| token.chars().count() >= 4)
-        .map(|token| token.to_string())
-        .collect()
+    text.split(|c: char| {
+        !c.is_alphanumeric() && c != 'ñ' && c != 'á' && c != 'é' && c != 'í' && c != 'ó' && c != 'ú'
+    })
+    .filter(|token| token.chars().count() >= 4)
+    .map(|token| token.to_string())
+    .collect()
 }
 
 const INTEREST_KEYWORDS: &[(&str, &[&str])] = &[
-    ("ferretería", &["ferreter", "tornillo", "cemento", "pintura"]),
-    ("bodega", &["bodega", "minimarket", "abarrote", "tienda de barrio"]),
+    (
+        "ferretería",
+        &["ferreter", "tornillo", "cemento", "pintura"],
+    ),
+    (
+        "bodega",
+        &["bodega", "minimarket", "abarrote", "tienda de barrio"],
+    ),
     ("farmacia", &["farmacia", "botica", "lote", "vencimiento"]),
-    ("restaurante", &["restaurante", "pollería", "polleria", "menu", "menú", "cocina"]),
-    ("hotel", &["hotel", "hostal", "hospedaje", "habitación", "habitacion"]),
-    ("transporte", &["transporte", "grifo", "gásfiter", "guía", "guia", "placa", "camión", "camion"]),
-    ("contabilidad", &["contador", "contabilidad", "sire", "concar", "contasis"]),
-    ("inventario", &["inventario", "stock", "kardex", "almacén", "almacen"]),
+    (
+        "restaurante",
+        &[
+            "restaurante",
+            "pollería",
+            "polleria",
+            "menu",
+            "menú",
+            "cocina",
+        ],
+    ),
+    (
+        "hotel",
+        &["hotel", "hostal", "hospedaje", "habitación", "habitacion"],
+    ),
+    (
+        "transporte",
+        &[
+            "transporte",
+            "grifo",
+            "gásfiter",
+            "guía",
+            "guia",
+            "placa",
+            "camión",
+            "camion",
+        ],
+    ),
+    (
+        "contabilidad",
+        &["contador", "contabilidad", "sire", "concar", "contasis"],
+    ),
+    (
+        "inventario",
+        &["inventario", "stock", "kardex", "almacén", "almacen"],
+    ),
     ("excel", &["excel", "migrar", "importar", "plantilla"]),
-    ("facturación", &["factura", "boleta", "sunat", "comprobante", "igv", "ruc"]),
-    ("pos", &["pos", "caja", "código de barras", "codigo de barras", "ticket"]),
-    ("precios", &["precio", "cuánto", "cuanto", "cuesta", "plan", "mensual"]),
+    (
+        "facturación",
+        &["factura", "boleta", "sunat", "comprobante", "igv", "ruc"],
+    ),
+    (
+        "pos",
+        &[
+            "pos",
+            "caja",
+            "código de barras",
+            "codigo de barras",
+            "ticket",
+        ],
+    ),
+    (
+        "precios",
+        &["precio", "cuánto", "cuanto", "cuesta", "plan", "mensual"],
+    ),
     ("prueba", &["prueba", "demo", "gratis", "trial"]),
-    ("tecnología", &["ia", "inteligencia artificial", "programación", "programacion", "código", "codigo", "software"]),
-    ("emprendimiento", &["emprendedor", "emprender", "negocio", "ventas", "marketing"]),
+    (
+        "tecnología",
+        &[
+            "ia",
+            "inteligencia artificial",
+            "programación",
+            "programacion",
+            "código",
+            "codigo",
+            "software",
+        ],
+    ),
+    (
+        "emprendimiento",
+        &["emprendedor", "emprender", "negocio", "ventas", "marketing"],
+    ),
 ];
 
 /// Deterministic interest extraction from a public comment.
@@ -744,7 +890,13 @@ pub fn extract_business(text: &str) -> Option<String> {
     for (name, needles) in INTEREST_KEYWORDS {
         if matches!(
             *name,
-            "ferretería" | "bodega" | "farmacia" | "restaurante" | "hotel" | "transporte" | "contabilidad"
+            "ferretería"
+                | "bodega"
+                | "farmacia"
+                | "restaurante"
+                | "hotel"
+                | "transporte"
+                | "contabilidad"
         ) && needles.iter().any(|needle| lowered.contains(needle))
         {
             let phrase = format!("negocio: {name}");
@@ -791,7 +943,6 @@ mod tests {
             speaking: false,
             speaking_is_useful: false,
             known_viewers: vec![],
-            seconds_until_next_evaluation: None,
             viewer_count: None,
             likes: None,
             ai_provider: "test".into(),
@@ -811,18 +962,50 @@ mod tests {
     #[test]
     fn remembers_viewers_and_recalls_only_what_is_relevant() {
         let mut memory = Memory::default();
-        memory.observe_comment(1_796_010_000, "Rosa", "hola, tengo una bodega en Comas y llevo todo en excel", Some("excel"));
-        memory.observe_comment(1_796_010_100, "Carlos", "¿cuánto cuesta el plan?", Some("precios"));
-        memory.record_intervention(1_796_010_200, "Rosa, con el kardex ordenas tu almacén", Some("inventario"), false, Some("doña Rosa"));
-        memory.record_episode(1_796_010_200, EpisodeKind::FeatureShown, "inventario", "mostraste el kardex a Rosa");
-        memory.record_episode(1_796_010_300, EpisodeKind::OfferMentioned, "oferta", "mencionaste la prueba gratis");
+        memory.observe_comment(
+            1_796_010_000,
+            "Rosa",
+            "hola, tengo una bodega en Comas y llevo todo en excel",
+            Some("excel"),
+        );
+        memory.observe_comment(
+            1_796_010_100,
+            "Carlos",
+            "¿cuánto cuesta el plan?",
+            Some("precios"),
+        );
+        memory.record_intervention(
+            1_796_010_200,
+            "Rosa, con el kardex ordenas tu almacén",
+            Some("inventario"),
+            false,
+            Some("doña Rosa"),
+        );
+        memory.record_episode(
+            1_796_010_200,
+            EpisodeKind::FeatureShown,
+            "inventario",
+            "mostraste el kardex a Rosa",
+        );
+        memory.record_episode(
+            1_796_010_300,
+            EpisodeKind::OfferMentioned,
+            "oferta",
+            "mencionaste la prueba gratis",
+        );
 
-        let recalled = memory.recall(&perception_with(vec![comment("Rosa", "¿el kardex me avisa cuando queda poco stock?")]));
+        let recalled = memory.recall(&perception_with(vec![comment(
+            "Rosa",
+            "¿el kardex me avisa cuando queda poco stock?",
+        )]));
         let rendered = recalled.render();
         assert!(rendered.contains("Rosa"));
         assert!(rendered.contains("bodega"));
         assert!(rendered.contains("kardex"));
-        assert!(!rendered.contains("Carlos"), "unrelated user should not be recalled: {rendered}");
+        assert!(
+            !rendered.contains("Carlos"),
+            "unrelated user should not be recalled: {rendered}"
+        );
         assert!(recalled.item_count() > 0);
         assert!(rendered.chars().count() <= MAX_CONTEXT_CHARS);
     }
@@ -831,9 +1014,25 @@ mod tests {
     fn caps_memory_growth_and_keeps_bounded_file() {
         let mut memory = Memory::default();
         for index in 0..600 {
-            memory.observe_comment(1_796_010_000 + index, &format!("user{index}"), "comentario de prueba con palabras", None);
-            memory.record_intervention(1_796_010_000 + index, "respuesta de prueba con palabras", Some("tema"), false, None);
-            memory.record_episode(1_796_010_000 + index, EpisodeKind::TopicIntroduced, "tema", "resumen");
+            memory.observe_comment(
+                1_796_010_000 + index,
+                &format!("user{index}"),
+                "comentario de prueba con palabras",
+                None,
+            );
+            memory.record_intervention(
+                1_796_010_000 + index,
+                "respuesta de prueba con palabras",
+                Some("tema"),
+                false,
+                None,
+            );
+            memory.record_episode(
+                1_796_010_000 + index,
+                EpisodeKind::TopicIntroduced,
+                "tema",
+                "resumen",
+            );
         }
         memory.trim();
         assert!(memory.immediate.len() <= MAX_IMMEDIATE);
@@ -844,13 +1043,25 @@ mod tests {
 
     #[test]
     fn persists_and_reloads_across_restarts() {
-        let dir = std::env::temp_dir().join(format!("valentina-memory-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("valentina-memory-test-{}", std::process::id()));
         let path = dir.join("memory.json");
         let _ = std::fs::remove_file(&path);
         {
             let mut store = MemoryStore::load(&path);
-            store.memory_mut().observe_comment(1_796_010_000, "Rosa", "tengo una ferretería", Some("ferretería"));
-            store.memory_mut().record_intervention(1_796_010_100, "Rosa, te muestro el kardex", Some("inventario"), false, None);
+            store.memory_mut().observe_comment(
+                1_796_010_000,
+                "Rosa",
+                "tengo una ferretería",
+                Some("ferretería"),
+            );
+            store.memory_mut().record_intervention(
+                1_796_010_100,
+                "Rosa, te muestro el kardex",
+                Some("inventario"),
+                false,
+                None,
+            );
             store.save().expect("save");
         }
         let mut store = MemoryStore::load(&path);
@@ -869,8 +1080,17 @@ mod tests {
     #[test]
     fn records_corrections_and_pending_threads() {
         let mut memory = Memory::default();
-        memory.note_pending(1_796_010_000, "comparar con CONCAR", "lo dejé a medias", Some("Jorge"));
-        memory.record_correction(1_796_010_100, "hoteles no tienen módulo", "sí tienen módulo hotelero");
+        memory.note_pending(
+            1_796_010_000,
+            "comparar con CONCAR",
+            "lo dejé a medias",
+            Some("Jorge"),
+        );
+        memory.record_correction(
+            1_796_010_100,
+            "hoteles no tienen módulo",
+            "sí tienen módulo hotelero",
+        );
         let recalled = memory.recall(&perception_with(vec![]));
         let rendered = recalled.render();
         assert!(rendered.contains("CONCAR"), "{rendered}");

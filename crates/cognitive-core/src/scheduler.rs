@@ -40,8 +40,6 @@ pub struct SchedulerConfig {
     pub token_budget_per_hour: u64,
     /// How long to wait after the model decided to stay silent.
     pub silence_hold: Duration,
-    /// How long to wait after the operator asked for a turn.
-    pub operator_hold: Duration,
     /// Longest wait for a sentence boundary before cutting a monologue for an important question.
     pub interruption_max_wait: Duration,
 }
@@ -61,7 +59,6 @@ impl Default for SchedulerConfig {
             llm_min_interval: Duration::from_millis(1_500),
             token_budget_per_hour: 500_000,
             silence_hold: Duration::from_secs(9),
-            operator_hold: Duration::from_secs(2),
             interruption_max_wait: Duration::from_millis(2_500),
         }
     }
@@ -90,18 +87,41 @@ impl SchedulerConfig {
         Self {
             idle_min: env_secs("VALENTINA_IDLE_MIN_SECS", default.idle_min),
             idle_max: env_secs("VALENTINA_IDLE_MAX_SECS", default.idle_max),
-            idle_after_reply_min: env_secs("VALENTINA_REPLY_GAP_MIN_SECS", default.idle_after_reply_min),
-            idle_after_reply_max: env_secs("VALENTINA_REPLY_GAP_MAX_SECS", default.idle_after_reply_max),
-            max_consecutive: env_u64("VALENTINA_MAX_CONSECUTIVE", u64::from(default.max_consecutive)) as u32,
-            cooldown_after_max: env_secs("VALENTINA_CONSECUTIVE_COOLDOWN_SECS", default.cooldown_after_max),
+            idle_after_reply_min: env_secs(
+                "VALENTINA_REPLY_GAP_MIN_SECS",
+                default.idle_after_reply_min,
+            ),
+            idle_after_reply_max: env_secs(
+                "VALENTINA_REPLY_GAP_MAX_SECS",
+                default.idle_after_reply_max,
+            ),
+            max_consecutive: env_u64(
+                "VALENTINA_MAX_CONSECUTIVE",
+                u64::from(default.max_consecutive),
+            ) as u32,
+            cooldown_after_max: env_secs(
+                "VALENTINA_CONSECUTIVE_COOLDOWN_SECS",
+                default.cooldown_after_max,
+            ),
             min_turn_gap: env_secs("VALENTINA_TURN_GAP_SECS", default.min_turn_gap),
-            commercial_cooldown: env_secs("VALENTINA_COMMERCIAL_COOLDOWN_SECS", default.commercial_cooldown),
-            llm_calls_per_min: env_u64("VALENTINA_LLM_CALLS_PER_MIN", u64::from(default.llm_calls_per_min)) as u32,
+            commercial_cooldown: env_secs(
+                "VALENTINA_COMMERCIAL_COOLDOWN_SECS",
+                default.commercial_cooldown,
+            ),
+            llm_calls_per_min: env_u64(
+                "VALENTINA_LLM_CALLS_PER_MIN",
+                u64::from(default.llm_calls_per_min),
+            ) as u32,
             llm_min_interval: env_secs("VALENTINA_LLM_MIN_INTERVAL_SECS", default.llm_min_interval),
-            token_budget_per_hour: env_u64("VALENTINA_TOKEN_BUDGET_HOUR", default.token_budget_per_hour),
+            token_budget_per_hour: env_u64(
+                "VALENTINA_TOKEN_BUDGET_HOUR",
+                default.token_budget_per_hour,
+            ),
             silence_hold: env_secs("VALENTINA_SILENCE_HOLD_SECS", default.silence_hold),
-            operator_hold: env_secs("VALENTINA_OPERATOR_HOLD_SECS", default.operator_hold),
-            interruption_max_wait: env_secs("VALENTINA_INTERRUPT_MAX_WAIT_SECS", default.interruption_max_wait),
+            interruption_max_wait: env_secs(
+                "VALENTINA_INTERRUPT_MAX_WAIT_SECS",
+                default.interruption_max_wait,
+            ),
         }
     }
 }
@@ -367,14 +387,21 @@ impl CognitiveScheduler {
     }
 
     /// Applies the commercial cooldown and the consecutive-intervention cap to a decision.
-    pub fn admit(&mut self, now: Instant, decision: &mut Decision, perception: &Perception) -> Admission {
+    pub fn admit(
+        &mut self,
+        now: Instant,
+        decision: &mut Decision,
+        perception: &Perception,
+    ) -> Admission {
         if self.tokens_exhausted(now) {
             return Admission::RateLimited("presupuesto de tokens por hora agotado".into());
         }
         if !self.llm_allowed(now) {
             return Admission::RateLimited("límite de evaluaciones por minuto alcanzado".into());
         }
-        if decision.offer.is_offer() && !self.commercial_ready(now, perception.commercial_question_pending) {
+        if decision.offer.is_offer()
+            && !self.commercial_ready(now, perception.commercial_question_pending)
+        {
             let before = decision.offer;
             decision.offer = OfferIntent::None;
             decision.warnings.push(format!(
@@ -382,7 +409,8 @@ impl CognitiveScheduler {
                 before.code()
             ));
             if decision.reason.is_none() {
-                decision.reason = Some("enfriamiento comercial: se mantiene la conversación sin oferta".into());
+                decision.reason =
+                    Some("enfriamiento comercial: se mantiene la conversación sin oferta".into());
             }
         }
         if !decision.is_intervention() {
@@ -402,7 +430,8 @@ impl CognitiveScheduler {
             decision.speak = false;
             decision.capability = Capability::Silence;
             decision.intent = "silence".to_string();
-            decision.reason = Some("tope de intervenciones consecutivas: el chat necesita espacio".into());
+            decision.reason =
+                Some("tope de intervenciones consecutivas: el chat necesita espacio".into());
             self.forced_silences = self.forced_silences.saturating_add(1);
             return Admission::Silence("tope de intervenciones consecutivas".into());
         }
@@ -410,7 +439,12 @@ impl CognitiveScheduler {
     }
 
     /// Records the outcome of a decision and returns the delay to schedule next.
-    pub fn note_decision(&mut self, now: Instant, decision: &Decision, perception: &Perception) -> Duration {
+    pub fn note_decision(
+        &mut self,
+        now: Instant,
+        decision: &Decision,
+        perception: &Perception,
+    ) -> Duration {
         self.decisions = self.decisions.saturating_add(1);
         self.last_decision_at = Some(now);
         let (kind, delay) = if decision.is_intervention() {
@@ -421,7 +455,9 @@ impl CognitiveScheduler {
                 self.note_offer(now);
             }
             let kind = match decision.capability {
-                Capability::Reply | Capability::GroupReplies | Capability::AcknowledgeError => IdleKind::AfterReply,
+                Capability::Reply | Capability::GroupReplies | Capability::AcknowledgeError => {
+                    IdleKind::AfterReply
+                }
                 _ => IdleKind::AfterMonologue,
             };
             (kind, self.idle_delay(perception, kind))
@@ -429,7 +465,10 @@ impl CognitiveScheduler {
             self.silences = self.silences.saturating_add(1);
             self.silences_in_a_row = self.silences_in_a_row.saturating_add(1);
             self.consecutive = 0;
-            (IdleKind::AfterSilence, self.idle_delay(perception, IdleKind::AfterSilence))
+            (
+                IdleKind::AfterSilence,
+                self.idle_delay(perception, IdleKind::AfterSilence),
+            )
         };
         let _ = kind;
         self.next_evaluation = now + delay;
@@ -448,7 +487,10 @@ impl CognitiveScheduler {
             calls_limit_per_minute: self.cfg.llm_calls_per_min,
             tokens_last_hour: self.tokens_last_hour(now),
             token_limit_per_hour: self.cfg.token_budget_per_hour,
-            next_evaluation_ms: self.next_evaluation.saturating_duration_since(now).as_millis() as u64,
+            next_evaluation_ms: self
+                .next_evaluation
+                .saturating_duration_since(now)
+                .as_millis() as u64,
             commercial_cooldown_remaining_secs: self.commercial_cooldown_remaining(now).as_secs(),
             repetitions: self.repetitions,
             invalidated_prepared: self.invalidated_prepared,
@@ -468,7 +510,11 @@ mod tests {
             author: format!("u{index}"),
             text: "¿tiene kardex?".into(),
             age_secs: 2,
-            importance: if critical { Importance::Critical } else { Importance::Normal },
+            importance: if critical {
+                Importance::Critical
+            } else {
+                Importance::Normal
+            },
             commercial: false,
         };
         Perception {
@@ -498,7 +544,6 @@ mod tests {
             speaking: false,
             speaking_is_useful: false,
             known_viewers: vec![],
-            seconds_until_next_evaluation: None,
             viewer_count: None,
             likes: None,
             ai_provider: "test".into(),
@@ -538,9 +583,16 @@ mod tests {
         let quiet = scheduler.idle_delay(&perception(0, 0, Some(5)), IdleKind::AfterMonologue);
         let stale = scheduler.idle_delay(&perception(0, 0, Some(700)), IdleKind::AfterMonologue);
         assert!(hot <= warm, "hot {hot:?} should not exceed warm {warm:?}");
-        assert!(warm < quiet, "warm {warm:?} should be shorter than quiet {quiet:?}");
-        assert!(quiet < stale, "quiet {quiet:?} should be shorter than stale {stale:?}");
-        let with_pending = scheduler.idle_delay(&perception(0, 2, Some(700)), IdleKind::AfterMonologue);
+        assert!(
+            warm < quiet,
+            "warm {warm:?} should be shorter than quiet {quiet:?}"
+        );
+        assert!(
+            quiet < stale,
+            "quiet {quiet:?} should be shorter than stale {stale:?}"
+        );
+        let with_pending =
+            scheduler.idle_delay(&perception(0, 2, Some(700)), IdleKind::AfterMonologue);
         assert_eq!(with_pending, SchedulerConfig::default().idle_min);
     }
 
@@ -556,7 +608,10 @@ mod tests {
             if index + 1 < SchedulerConfig::default().max_consecutive {
                 assert_eq!(admission, Admission::Speak);
             } else {
-                assert!(matches!(admission, Admission::Silence(_)), "cap must force silence");
+                assert!(
+                    matches!(admission, Admission::Silence(_)),
+                    "cap must force silence"
+                );
                 assert!(!candidate.speak);
             }
         }
@@ -570,7 +625,10 @@ mod tests {
             commercial: true,
         });
         question.commercial_question_pending = true;
-        assert_eq!(scheduler.admit(now, &mut guard, &question), Admission::Speak);
+        assert_eq!(
+            scheduler.admit(now, &mut guard, &question),
+            Admission::Speak
+        );
     }
 
     #[test]
@@ -579,16 +637,31 @@ mod tests {
         let mut scheduler = CognitiveScheduler::new(SchedulerConfig::default(), now);
         scheduler.note_offer(now);
         let mut offer = decision(Capability::Offer, OfferIntent::Direct);
-        let admission = scheduler.admit(now + Duration::from_secs(10), &mut offer, &perception(1, 0, None));
+        let admission = scheduler.admit(
+            now + Duration::from_secs(10),
+            &mut offer,
+            &perception(1, 0, None),
+        );
         assert_eq!(admission, Admission::Speak);
-        assert_eq!(offer.offer, OfferIntent::None, "cooldown must strip the offer");
+        assert_eq!(
+            offer.offer,
+            OfferIntent::None,
+            "cooldown must strip the offer"
+        );
         assert!(offer.warnings.iter().any(|w| w.contains("enfriamiento")));
 
         let mut urgent = decision(Capability::Offer, OfferIntent::Direct);
         let mut question = perception(1, 0, None);
         question.commercial_question_pending = true;
-        assert_eq!(scheduler.admit(now + Duration::from_secs(10), &mut urgent, &question), Admission::Speak);
-        assert_eq!(urgent.offer, OfferIntent::Direct, "an explicit price question bypasses the cooldown");
+        assert_eq!(
+            scheduler.admit(now + Duration::from_secs(10), &mut urgent, &question),
+            Admission::Speak
+        );
+        assert_eq!(
+            urgent.offer,
+            OfferIntent::Direct,
+            "an explicit price question bypasses the cooldown"
+        );
     }
 
     #[test]
@@ -624,7 +697,11 @@ mod tests {
         assert!(delay >= SchedulerConfig::default().idle_min);
         assert_eq!(scheduler.consecutive_interventions(), 1);
         let silence = Decision::silence(DecisionSource::Model, "nada útil que decir");
-        scheduler.note_decision(now + Duration::from_secs(1), &silence, &perception(2, 0, Some(6)));
+        scheduler.note_decision(
+            now + Duration::from_secs(1),
+            &silence,
+            &perception(2, 0, Some(6)),
+        );
         assert_eq!(scheduler.consecutive_interventions(), 0);
         let snapshot = scheduler.snapshot(now + Duration::from_secs(2));
         assert_eq!(snapshot.decisions, 2);

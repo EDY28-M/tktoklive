@@ -9,6 +9,7 @@
 //! * first-difference energy ratio, a cheap spectral-tilt measure (sibilants and fricatives are high),
 //! * F1/F2 from an LPC envelope (order 14 on a 2x decimated signal), soft-classified against
 //!   Spanish vowel prototypes /a e i o u/.
+//!
 //! Each class has an ARKit target pose; targets are blended by class probability, shifted earlier
 //! by the lip lead, then smoothed per channel with separate attack and release times.
 
@@ -70,7 +71,10 @@ pub struct ArkitFrame {
 
 impl ArkitFrame {
     pub fn get(&self, name: &str) -> f32 {
-        CHANNELS.iter().position(|c| *c == name).map_or(0.0, |i| self.weights[i])
+        CHANNELS
+            .iter()
+            .position(|c| *c == name)
+            .map_or(0.0, |i| self.weights[i])
     }
 }
 
@@ -112,7 +116,10 @@ impl<'de> Deserialize<'de> for ArkitFrame {
                 weights[i] = v.clamp(0.0, 1.0);
             }
         }
-        Ok(Self { t_ms: raw.t, weights })
+        Ok(Self {
+            t_ms: raw.t,
+            weights,
+        })
     }
 }
 
@@ -140,7 +147,13 @@ const VOWELS: [(Class, f32, f32); 5] = [
 /// Target pose per class at full loudness: (channel, weight). Left/right pairs are symmetric.
 fn pose(class: Class) -> &'static [(usize, f32)] {
     match class {
-        Class::A => &[(JAW, 0.62), (LOWER_L, 0.30), (LOWER_R, 0.30), (UPPER_L, 0.10), (UPPER_R, 0.10)],
+        Class::A => &[
+            (JAW, 0.62),
+            (LOWER_L, 0.30),
+            (LOWER_R, 0.30),
+            (UPPER_L, 0.10),
+            (UPPER_R, 0.10),
+        ],
         Class::E => &[
             (JAW, 0.34),
             (STRETCH_L, 0.35),
@@ -171,7 +184,12 @@ fn pose(class: Class) -> &'static [(usize, f32)] {
             (UPPER_R, 0.22),
             (ROLL_LO, 0.25),
         ],
-        Class::Closure => &[(PRESS_L, 0.55), (PRESS_R, 0.55), (ROLL_LO, 0.10), (ROLL_UP, 0.10)],
+        Class::Closure => &[
+            (PRESS_L, 0.55),
+            (PRESS_R, 0.55),
+            (ROLL_LO, 0.10),
+            (ROLL_UP, 0.10),
+        ],
     }
 }
 
@@ -194,7 +212,11 @@ pub struct SpeechVisemeAnalyzer {
 
 impl SpeechVisemeAnalyzer {
     pub const fn new(sample_rate: u32) -> Self {
-        Self { sample_rate, fps: 60, lead_frames: 2 }
+        Self {
+            sample_rate,
+            fps: 60,
+            lead_frames: 2,
+        }
     }
 
     /// Little-endian `linear16` bytes, as Deepgram returns them.
@@ -222,7 +244,9 @@ impl SpeechVisemeAnalyzer {
         let feats: Vec<Features> = (0..n)
             .map(|i| {
                 let center = i * hop + hop / 2;
-                let start = center.saturating_sub(win_len / 2).min(x.len().saturating_sub(1));
+                let start = center
+                    .saturating_sub(win_len / 2)
+                    .min(x.len().saturating_sub(1));
                 let end = (start + win_len).min(x.len());
                 frame_features(&x[start..end], &hann, sr as f32)
             })
@@ -286,7 +310,10 @@ impl SpeechVisemeAnalyzer {
             for c in 0..CHANNEL_COUNT {
                 weights[c] = state[c].clamp(0.0, 1.0);
             }
-            frames.push(ArkitFrame { t_ms: (i as u64 * 1000 / self.fps as u64) as u32, weights });
+            frames.push(ArkitFrame {
+                t_ms: (i as u64 * 1000 / self.fps as u64) as u32,
+                weights,
+            });
         }
         frames
     }
@@ -308,13 +335,20 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 
 fn frame_features(seg: &[f32], hann: &[f32], sr: f32) -> Features {
     if seg.len() < 32 {
-        return Features { db: -120.0, ..Default::default() };
+        return Features {
+            db: -120.0,
+            ..Default::default()
+        };
     }
     let energy: f32 = seg.iter().map(|v| v * v).sum::<f32>();
     let ms = energy / seg.len() as f32;
     let db = 10.0 * (ms + 1e-12).log10();
     let diff: f32 = seg.windows(2).map(|w| (w[1] - w[0]) * (w[1] - w[0])).sum();
-    let hf_ratio = if energy > 1e-9 { (diff / (4.0 * energy)).clamp(0.0, 1.0) } else { 0.0 };
+    let hf_ratio = if energy > 1e-9 {
+        (diff / (4.0 * energy)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
 
     let (mut f1, mut f2) = (None, None);
     if db > -60.0 {
@@ -329,7 +363,10 @@ fn frame_features(seg: &[f32], hann: &[f32], sr: f32) -> Features {
                 e * hann.get(i).copied().unwrap_or(0.0)
             })
             .collect();
-        let dec: Vec<f32> = windowed.chunks_exact(2).map(|p| 0.5 * (p[0] + p[1])).collect();
+        let dec: Vec<f32> = windowed
+            .chunks_exact(2)
+            .map(|p| 0.5 * (p[0] + p[1]))
+            .collect();
         let fs = sr / 2.0;
         if let Some(a) = lpc(&dec, 14) {
             let (p1, p2) = formants(&a, fs);
@@ -337,7 +374,12 @@ fn frame_features(seg: &[f32], hann: &[f32], sr: f32) -> Features {
             f2 = p2;
         }
     }
-    Features { db, hf_ratio, f1, f2 }
+    Features {
+        db,
+        hf_ratio,
+        f1,
+        f2,
+    }
 }
 
 /// Autocorrelation LPC via Levinson-Durbin. Returns `a[0..=order]` with `a[0] = 1`.
@@ -347,13 +389,17 @@ fn lpc(x: &[f32], order: usize) -> Option<Vec<f32>> {
     }
     let mut r = vec![0.0_f64; order + 1];
     for (k, rk) in r.iter_mut().enumerate() {
-        *rk = x[k..].iter().zip(x).map(|(a, b)| *a as f64 * *b as f64).sum();
+        *rk = x[k..]
+            .iter()
+            .zip(x)
+            .map(|(a, b)| *a as f64 * *b as f64)
+            .sum();
     }
     if r[0] <= 1e-12 {
         return None;
     }
     r[0] *= 1.0001; // white-noise correction keeps the recursion stable
-    // Gaussian lag window (~40 Hz at 12 kHz): smooths the envelope so it follows formants, not F0 harmonics
+                    // Gaussian lag window (~40 Hz at 12 kHz): smooths the envelope so it follows formants, not F0 harmonics
     for (k, rk) in r.iter_mut().enumerate().skip(1) {
         let w = 2.0 * std::f64::consts::PI * 40.0 / 12_000.0 * k as f64;
         *rk *= (-0.5 * w * w).exp();
@@ -449,7 +495,10 @@ fn normalised_loudness(feats: &[Features]) -> Vec<f32> {
         return vec![0.0; feats.len()];
     }
     let floor = p95 - 32.0;
-    feats.iter().map(|f| ((f.db - floor) / 27.0).clamp(0.0, 1.0)).collect()
+    feats
+        .iter()
+        .map(|f| ((f.db - floor) / 27.0).clamp(0.0, 1.0))
+        .collect()
 }
 
 /// Lip closure for /p b m/: a short energy dip with speech on both sides (needs look-ahead).
@@ -462,8 +511,14 @@ fn closure_strength(loud: &[f32], feats: &[Features]) -> Vec<f32> {
         if loud[i] >= 0.30 {
             continue;
         }
-        let left = loud[i.saturating_sub(span)..i].iter().copied().fold(0.0_f32, f32::max);
-        let right = loud[(i + 1).min(n)..(i + 1 + span).min(n)].iter().copied().fold(0.0_f32, f32::max);
+        let left = loud[i.saturating_sub(span)..i]
+            .iter()
+            .copied()
+            .fold(0.0_f32, f32::max);
+        let right = loud[(i + 1).min(n)..(i + 1 + span).min(n)]
+            .iter()
+            .copied()
+            .fold(0.0_f32, f32::max);
         if left < 0.45 || right < 0.45 {
             continue;
         }
@@ -489,7 +544,11 @@ fn brow_emphasis(loud: &[f32]) -> Vec<f32> {
         })
         .collect();
     let voiced: Vec<f32> = smooth.iter().copied().filter(|v| *v > 0.1).collect();
-    let mean = if voiced.is_empty() { 1.0 } else { voiced.iter().sum::<f32>() / voiced.len() as f32 };
+    let mean = if voiced.is_empty() {
+        1.0
+    } else {
+        voiced.iter().sum::<f32>() / voiced.len() as f32
+    };
     let mut out = vec![0.0_f32; n];
     let mut last_peak: Option<usize> = None;
     for i in 0..n {
@@ -503,9 +562,18 @@ fn brow_emphasis(loud: &[f32]) -> Vec<f32> {
             continue;
         }
         last_peak = Some(i);
-        for (k, slot) in out.iter_mut().enumerate().skip(i.saturating_sub(5)).take(24) {
+        for (k, slot) in out
+            .iter_mut()
+            .enumerate()
+            .skip(i.saturating_sub(5))
+            .take(24)
+        {
             let d = k as f32 - i as f32;
-            let w = if d < 0.0 { 1.0 + d / 5.0 } else { (1.0 - d / 18.0).max(0.0) };
+            let w = if d < 0.0 {
+                1.0 + d / 5.0
+            } else {
+                (1.0 - d / 18.0).max(0.0)
+            };
             *slot = slot.max(w.clamp(0.0, 1.0));
         }
     }
@@ -522,7 +590,9 @@ mod tests {
     fn synth_vowel(f1: f32, f2: f32, ms: usize) -> Vec<f32> {
         let n = SR as usize * ms / 1000;
         let period = (SR as f32 / 210.0) as usize;
-        let mut x: Vec<f32> = (0..n).map(|i| if i % period == 0 { 1.0 } else { 0.0 }).collect();
+        let mut x: Vec<f32> = (0..n)
+            .map(|i| if i % period == 0 { 1.0 } else { 0.0 })
+            .collect();
         for (f, bw) in [(f1, 80.0), (f2, 100.0), (2900.0, 150.0)] {
             let r = (-PI * bw / SR as f32).exp();
             let th = 2.0 * PI * f / SR as f32;
@@ -567,14 +637,35 @@ mod tests {
     fn vowels_map_to_distinct_mouth_shapes() {
         let a = SpeechVisemeAnalyzer::new(SR);
         let run = |f1, f2| a.analyze(&pcm(&synth_vowel(f1, f2, 500)), 0.0);
-        let (va, vi, vu, vo) = (run(800.0, 1400.0), run(320.0, 2650.0), run(350.0, 800.0), run(500.0, 950.0));
+        let (va, vi, vu, vo) = (
+            run(800.0, 1400.0),
+            run(320.0, 2650.0),
+            run(350.0, 800.0),
+            run(500.0, 950.0),
+        );
         let m = |f: &[ArkitFrame], n| mean_weight(f, n, 10..25);
-        assert!(m(&va, "jawOpen") > m(&vi, "jawOpen") + 0.15, "a opens wider than i");
-        assert!(m(&va, "jawOpen") > m(&vu, "jawOpen") + 0.15, "a opens wider than u");
-        assert!(m(&vu, "mouthPucker") > 0.3, "u puckers: {}", m(&vu, "mouthPucker"));
+        assert!(
+            m(&va, "jawOpen") > m(&vi, "jawOpen") + 0.15,
+            "a opens wider than i"
+        );
+        assert!(
+            m(&va, "jawOpen") > m(&vu, "jawOpen") + 0.15,
+            "a opens wider than u"
+        );
+        assert!(
+            m(&vu, "mouthPucker") > 0.3,
+            "u puckers: {}",
+            m(&vu, "mouthPucker")
+        );
         assert!(m(&vu, "mouthPucker") > m(&va, "mouthPucker") + 0.2);
-        assert!(m(&vi, "mouthStretchLeft") > m(&va, "mouthStretchLeft") + 0.2, "i stretches");
-        assert!(m(&vo, "mouthFunnel") > m(&vi, "mouthFunnel") + 0.2, "o funnels");
+        assert!(
+            m(&vi, "mouthStretchLeft") > m(&va, "mouthStretchLeft") + 0.2,
+            "i stretches"
+        );
+        assert!(
+            m(&vo, "mouthFunnel") > m(&vi, "mouthFunnel") + 0.2,
+            "o funnels"
+        );
     }
 
     #[test]
@@ -585,8 +676,12 @@ mod tests {
         x.extend(synth_vowel(800.0, 1400.0, 300));
         let frames = a.analyze(&pcm(&x), 0.0);
         // gap spans frames 18..22; with a 2-frame lead the closed lips show around frame 18
-        let press = (15..21).map(|i| frames[i].get("mouthPressLeft")).fold(0.0_f32, f32::max);
-        let jaw_min = (15..21).map(|i| frames[i].get("jawOpen")).fold(1.0_f32, f32::min);
+        let press = (15..21)
+            .map(|i| frames[i].get("mouthPressLeft"))
+            .fold(0.0_f32, f32::max);
+        let jaw_min = (15..21)
+            .map(|i| frames[i].get("jawOpen"))
+            .fold(1.0_f32, f32::min);
         assert!(press > 0.25, "press {press}");
         assert!(jaw_min < 0.2, "jaw {jaw_min}");
     }
@@ -604,4 +699,3 @@ mod tests {
         assert_eq!(back.get("mouthPucker"), 0.0);
     }
 }
-

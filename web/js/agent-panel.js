@@ -97,8 +97,16 @@ export function buildAgentView(telemetry, nowMs = Date.now()) {
     {
       key: 'provider',
       label: 'Estado del proveedor',
-      value: `${telemetry.provider ?? '—'} · ${providerBadge(state).label}`,
+      value: telemetry.provider_last_error
+        ? `${telemetry.provider ?? '—'} · ${providerBadge(state).label} · ${telemetry.provider_last_error}`
+        : `${telemetry.provider ?? '—'} · ${providerBadge(state).label}`,
       tone: providerBadge(state).tone,
+    },
+    {
+      key: 'state',
+      label: 'Estado interno',
+      value: `curiosidad ${Math.round((telemetry.curiosity ?? 0) * 100)}% · fatiga ${Math.round((telemetry.fatigue ?? 0) * 100)}% · interés comercial ${telemetry.commercial_interest ? 'sí' : 'no'}`,
+      tone: (telemetry.fatigue ?? 0) > 0.7 ? 'warn' : 'muted',
     },
     {
       key: 'silence',

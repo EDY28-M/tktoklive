@@ -188,7 +188,6 @@ await sleep(5000); // prompt-cache warm-up
 // ---- Case 4: urgent question interrupts an autonomous monologue ----------
 {
   let monologueTurn = 0;
-  let monologueAt = 0;
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline && !monologueTurn) {
     await sleep(300);
@@ -197,14 +196,9 @@ await sleep(5000); // prompt-cache warm-up
       const source = last?.p?.agent?.decision_source;
       return e.start && !e.final && source === 'modelo' && last?.p?.agent?.topic !== null && id > 0 && events.filter((ev) => ev.p?.kind === 'audio_chunk' && ev.p.turn_id === id).length > 0;
     });
-    if (candidate) {
-      // only if the turn started on its own (no comment posted in the previous 4 s)
-      const start = candidate[1].start;
-      const recentComment = false;
-      if (Date.now() - start < 12000) {
-        monologueTurn = candidate[0];
-        monologueAt = Date.now();
-      }
+    // only a monologue that started on its own in the last seconds is useful for the interruption test
+    if (candidate && Date.now() - candidate[1].start < 12000) {
+      monologueTurn = candidate[0];
     }
   }
   if (monologueTurn) {

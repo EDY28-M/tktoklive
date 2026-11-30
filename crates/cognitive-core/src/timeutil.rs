@@ -57,10 +57,28 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (year, month as u32, day as u32)
 }
 
-pub const WEEKDAYS_ES: [&str; 7] = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
+pub const WEEKDAYS_ES: [&str; 7] = [
+    "lunes",
+    "martes",
+    "miércoles",
+    "jueves",
+    "viernes",
+    "sábado",
+    "domingo",
+];
 pub const MONTHS_ES: [&str; 12] = [
-    "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
-    "noviembre", "diciembre",
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
 ];
 
 pub fn weekday_es(index: u32) -> &'static str {
@@ -74,7 +92,13 @@ pub fn month_es(month: u32) -> &'static str {
 /// "jueves 27 de noviembre de 2026"
 pub fn date_es(unix_secs: u64) -> String {
     let dt = peru_datetime(unix_secs);
-    format!("{} {} de {} de {}", weekday_es(dt.weekday), dt.day, month_es(dt.month), dt.year)
+    format!(
+        "{} {} de {} de {}",
+        weekday_es(dt.weekday),
+        dt.day,
+        month_es(dt.month),
+        dt.year
+    )
 }
 
 /// "21:14"

@@ -14,12 +14,16 @@
 
 use cognitive_core::decision::{DecisionSource, FrameParser};
 use cognitive_core::memory::{EpisodeKind, MemoryStore};
-use cognitive_core::perception::{classify_importance, CommentView, Perception, Trigger, ViewerView};
-use commercial_brain::LiveEventQueue;
+use cognitive_core::perception::{
+    classify_importance, CommentView, Perception, Trigger, ViewerView,
+};
 use cognitive_core::prompt::{build_decision_prompt, CommercialConfig};
-use cognitive_core::quality::{evaluate_transcript, QualityThresholds, Speaker, TurnKind, TurnRecord};
+use cognitive_core::quality::{
+    evaluate_transcript, QualityThresholds, Speaker, TurnKind, TurnRecord,
+};
 use cognitive_core::scheduler::{Admission, CognitiveScheduler, SchedulerConfig};
 use cognitive_core::timeutil::{duration_es, unix_now};
+use commercial_brain::LiveEventQueue;
 use orchestrator::llm::{self, ChatTurn, LlmBackend, LlmParams, ReasoningEffort, SentenceChunker};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -49,7 +53,12 @@ impl ScenarioComment {
             ("Panchito", "jajaja"),
             ("Carbajal", "soy contador y trabajo con 40 empresas, necesito conciliar el SIRE con la propuesta de sunat"),
         ];
-        raw.iter().map(|(user, text)| Self { user: (*user).to_string(), text: (*text).to_string() }).collect()
+        raw.iter()
+            .map(|(user, text)| Self {
+                user: (*user).to_string(),
+                text: (*text).to_string(),
+            })
+            .collect()
     }
 }
 
@@ -118,9 +127,15 @@ impl Harness {
 
     /// Delivers the next scenario comments into the production queue (two at a time to exercise grouping).
     fn deliver_comments(&mut self, now_unix: u64) {
-        let batch = if self.turns.len().is_multiple_of(3) { 2 } else { 1 };
+        let batch = if self.turns.len().is_multiple_of(3) {
+            2
+        } else {
+            1
+        };
         for _ in 0..batch {
-            let Some(next) = self.scenario.pop_front() else { break };
+            let Some(next) = self.scenario.pop_front() else {
+                break;
+            };
             self.queue.push_comment(commercial_brain::LiveComment {
                 id: format!("eval-{}", self.turns.len()),
                 username: next.user.clone(),
@@ -130,7 +145,7 @@ impl Harness {
         }
     }
 
-    fn perception(&mut self, trigger: Trigger, now_unix: u64, now: Instant) -> Perception {
+    fn perception(&mut self, trigger: Trigger, now_unix: u64) -> Perception {
         let mut new_comments: Vec<CommentView> = Vec::new();
         if trigger == Trigger::NewComment {
             if let Some(question) = self.queue.pop_next() {
@@ -140,7 +155,8 @@ impl Harness {
                         text: question.raw_question.clone(),
                         age_secs: 0,
                         importance: classify_importance(&question.raw_question),
-                        commercial: question.intent != commercial_brain::CommentIntent::GeneralConsultation,
+                        commercial: question.intent
+                            != commercial_brain::CommentIntent::GeneralConsultation,
                     });
                     self.turns.push(TurnRecord {
                         at_secs: now_unix.saturating_sub(self.live_started),
@@ -152,9 +168,12 @@ impl Harness {
                     });
                 }
                 for viewer in question.addressed_viewers() {
-                    self.memory
-                        .memory_mut()
-                        .observe_comment(now_unix, &viewer, &question.raw_question, self.current_topic.as_deref());
+                    self.memory.memory_mut().observe_comment(
+                        now_unix,
+                        &viewer,
+                        &question.raw_question,
+                        self.current_topic.as_deref(),
+                    );
                 }
             }
         }
@@ -207,23 +226,31 @@ impl Harness {
             pending_comments: pending,
             comments_last_3min: self.scenario.len().min(5) as u32,
             users_last_3min: self.memory.memory().users.len().min(4) as u32,
-            secs_since_last_turn: self.last_turn_unix.map(|unix| now_unix.saturating_sub(unix)),
+            secs_since_last_turn: self
+                .last_turn_unix
+                .map(|unix| now_unix.saturating_sub(unix)),
             last_turn_excerpt: self.last_excerpt.clone(),
             last_turn_words: self.last_words,
             last_turn_capability: self.last_capability.clone(),
             consecutive_interventions: self.scheduler.consecutive_interventions(),
             current_topic: self.current_topic.clone(),
             recent_topics: topics,
-            recently_explained: self.memory.memory().recent_episode_summaries(now_unix, 360, 4),
+            recently_explained: self
+                .memory
+                .memory()
+                .recent_episode_summaries(now_unix, 360, 4),
             current_module: None,
             current_scene: None,
-            secs_since_last_offer: self.memory.memory().last_offer().map(|offer| now_unix.saturating_sub(offer)),
+            secs_since_last_offer: self
+                .memory
+                .memory()
+                .last_offer()
+                .map(|offer| now_unix.saturating_sub(offer)),
             commercial_cooldown_secs: self.scheduler.config().commercial_cooldown.as_secs(),
             commercial_question_pending: false,
             speaking: false,
             speaking_is_useful: false,
             known_viewers,
-            seconds_until_next_evaluation: Some(self.scheduler.next_evaluation().saturating_duration_since(now).as_secs()),
             viewer_count: None,
             likes: None,
             ai_provider: self.backend.label(),
@@ -232,9 +259,13 @@ impl Harness {
 
     async fn run_turn(&mut self, now_unix: u64, now: Instant) -> String {
         self.deliver_comments(now_unix);
-        let trigger = if self.queue.is_empty() { Trigger::IdleTimer } else { Trigger::NewComment };
+        let trigger = if self.queue.is_empty() {
+            Trigger::IdleTimer
+        } else {
+            Trigger::NewComment
+        };
         self.last_was_reply = trigger == Trigger::NewComment;
-        let perception = self.perception(trigger, now_unix, now);
+        let perception = self.perception(trigger, now_unix);
         let memory_ctx = self.memory.memory().recall(&perception);
         let recent = self.memory.memory().render_immediate(6);
         let prompt = build_decision_prompt(&perception, &memory_ctx, &recent);
@@ -248,13 +279,18 @@ impl Harness {
             temperature: profile.temperature,
             max_tokens: if complex { 1_200 } else { 900 },
         };
-        let history = vec![ChatTurn { role: "user", content: prompt }];
+        let history = vec![ChatTurn {
+            role: "user",
+            content: prompt,
+        }];
         let (tx, mut rx) = mpsc::unbounded_channel();
         let started = Instant::now();
         let mut task = {
             let backend = self.backend.clone();
             let system = self.system.clone();
-            tokio::spawn(async move { llm::stream_reply(&backend, &system, &history, params, tx).await })
+            tokio::spawn(
+                async move { llm::stream_reply(&backend, &system, &history, params, tx).await },
+            )
         };
         let mut parser = FrameParser::new();
         let mut chunker = SentenceChunker::default();
@@ -300,7 +336,10 @@ impl Harness {
         let decision = match parser.header().cloned() {
             Some(header) => header.into_decision(DecisionSource::Model),
             None => {
-                return format!("ERROR: missing decision frame (raw: {})", speech.chars().take(160).collect::<String>());
+                return format!(
+                    "ERROR: missing decision frame (raw: {})",
+                    speech.chars().take(160).collect::<String>()
+                );
             }
         };
         let mut decision = decision;
@@ -320,7 +359,10 @@ impl Harness {
                     offer: false,
                 });
                 self.last_turn_unix = Some(now_unix);
-                format!("(silencio) {reason} · próxima evaluación en {}", duration_es(delay.as_secs()))
+                format!(
+                    "(silencio) {reason} · próxima evaluación en {}",
+                    duration_es(delay.as_secs())
+                )
             }
             Admission::Speak => {
                 let spoken = speech.trim().to_string();
@@ -338,20 +380,33 @@ impl Harness {
                 );
                 self.memory.memory_mut().record_episode(
                     now_unix,
-                    if offer { EpisodeKind::OfferMentioned } else { EpisodeKind::QuestionAnswered },
+                    if offer {
+                        EpisodeKind::OfferMentioned
+                    } else {
+                        EpisodeKind::QuestionAnswered
+                    },
                     decision.topic.as_deref().unwrap_or("conversación"),
                     &spoken.chars().take(150).collect::<String>(),
                 );
                 self.turns.push(TurnRecord {
                     at_secs: now_unix.saturating_sub(self.live_started),
                     speaker: Speaker::Valentina,
-                    kind: if perception.new_comments.is_empty() { TurnKind::Monologue } else { TurnKind::Reply },
+                    kind: if perception.new_comments.is_empty() {
+                        TurnKind::Monologue
+                    } else {
+                        TurnKind::Reply
+                    },
                     text: spoken.clone(),
                     topic: decision.topic.clone(),
                     offer,
                 });
                 let mut addressed: Vec<String> = decision.reply_to.clone();
-                addressed.extend(perception.new_comments.iter().map(|comment| comment.author.clone()));
+                addressed.extend(
+                    perception
+                        .new_comments
+                        .iter()
+                        .map(|comment| comment.author.clone()),
+                );
                 self.queue.resolve_addressed(&addressed);
                 self.last_turn_unix = Some(now_unix);
                 self.last_excerpt = Some(spoken.chars().take(120).collect());
@@ -434,7 +489,15 @@ fn parse_args() -> EvalArgs {
             _ => index += 1,
         }
     }
-    EvalArgs { turns, scenario, out, min_interventions, max_commercial_ratio, min_question_ratio, min_unique_topics }
+    EvalArgs {
+        turns,
+        scenario,
+        out,
+        min_interventions,
+        max_commercial_ratio,
+        min_question_ratio,
+        min_unique_topics,
+    }
 }
 
 #[tokio::main]
@@ -468,9 +531,19 @@ async fn main() {
     };
     let queue: VecDeque<ScenarioComment> = scenario.into_iter().collect();
     println!("== Valentina autonomous session evaluation ==");
-    println!("provider: {} · reasoning: {:?}", backend.label(), LlmBackend::reasoning_override());
-    println!("system prompt: {} chars", orchestrator::load_knowledge_prompt(&commercial).len());
-    println!("offer: {} · {} · {}", commercial.whatsapp, commercial.trial_text, commercial.price_reference);
+    println!(
+        "provider: {} · reasoning: {:?}",
+        backend.label(),
+        LlmBackend::reasoning_override()
+    );
+    println!(
+        "system prompt: {} chars",
+        orchestrator::load_knowledge_prompt(&commercial).len()
+    );
+    println!(
+        "offer: {} · {} · {}",
+        commercial.whatsapp, commercial.trial_text, commercial.price_reference
+    );
     println!("turns: {max_turns}\n");
 
     let base = Instant::now();
@@ -499,12 +572,23 @@ async fn main() {
     };
     let report = evaluate_transcript(&harness.turns, &thresholds);
     println!("\n== transcript quality ==");
-    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&report).unwrap_or_default()
+    );
     let avg = |values: &[u64]| {
-        if values.is_empty() { 0 } else { values.iter().sum::<u64>() / values.len() as u64 }
+        if values.is_empty() {
+            0
+        } else {
+            values.iter().sum::<u64>() / values.len() as u64
+        }
     };
     println!("\n== latency (model only, no TTS) ==");
-    println!("first #V1 frame: avg {} ms · max {} ms", avg(&harness.first_frame_ms), harness.first_frame_ms.iter().copied().max().unwrap_or(0));
+    println!(
+        "first #V1 frame: avg {} ms · max {} ms",
+        avg(&harness.first_frame_ms),
+        harness.first_frame_ms.iter().copied().max().unwrap_or(0)
+    );
     println!(
         "first speakable sentence: avg {} ms · max {} ms",
         avg(&harness.first_sentence_ms),
@@ -525,7 +609,10 @@ async fn main() {
         "tokens_total": harness.tokens_total,
         "lines": printed.iter().map(|(turn, line)| serde_json::json!({ "turn": turn, "line": line })).collect::<Vec<_>>(),
     });
-    match std::fs::write(&out, serde_json::to_string_pretty(&payload).unwrap_or_default()) {
+    match std::fs::write(
+        &out,
+        serde_json::to_string_pretty(&payload).unwrap_or_default(),
+    ) {
         Ok(()) => println!("\nsaved: {out}"),
         Err(error) => eprintln!("could not save {out}: {error}"),
     }

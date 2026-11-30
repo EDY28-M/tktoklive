@@ -97,9 +97,16 @@ function applyAgentTelemetry(telemetry) {
   renderAgentPanel();
 }
 
-setInterval(() => {
-  if (lastTelemetry) renderAgentPanel();
-}, 500);
+function updateAgentCountdown() {
+  if (!lastTelemetry) return;
+  const row = document.querySelector('#agent-rows .agent-row[data-key="next"] .agent-value');
+  if (!row) return;
+  const elapsed = Date.now() - lastTelemetryAt;
+  const remaining = Math.max(0, Number(lastTelemetry.next_evaluation_ms ?? 0) - elapsed);
+  row.textContent = `en ${Math.max(0, Math.ceil(remaining / 1000))} s`;
+}
+
+setInterval(updateAgentCountdown, 500);
 
 function applyBroadcastPacket(pkt) {
   if (pkt?.kind === 'agent' && pkt.agent) {

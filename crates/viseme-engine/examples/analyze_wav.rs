@@ -13,7 +13,11 @@ fn main() {
     let smile: f32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(0.0);
     let frames = SpeechVisemeAnalyzer::new(sample_rate).analyze_pcm_bytes(pcm, smile);
     std::fs::write(&args[2], serde_json::to_vec(&frames).unwrap()).expect("write json");
-    eprintln!("{} frames at 60 fps from {} Hz audio", frames.len(), sample_rate);
+    eprintln!(
+        "{} frames at 60 fps from {} Hz audio",
+        frames.len(),
+        sample_rate
+    );
 }
 
 /// Minimal RIFF reader: returns (sample_rate, data bytes) for PCM 16-bit mono.

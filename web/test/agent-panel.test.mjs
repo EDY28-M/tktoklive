@@ -32,6 +32,10 @@ const telemetry = {
   last_commercial_secs_ago: 320,
   provider: 'opencode/deepseek-v4.1-flash',
   provider_state: 'listo',
+  provider_last_error: null,
+  curiosity: 0.4,
+  fatigue: 0.12,
+  commercial_interest: true,
   silence_reason: null,
   decision_note: 'conecta kardex con su bodega',
   decision_warnings: [],
@@ -66,6 +70,7 @@ test('builds the agent panel rows from real telemetry', () => {
   assert.equal(rows.offer, 'hace 5 min');
   assert.match(rows.provider, /deepseek/);
   assert.equal(rows.silence, '—');
+  assert.match(rows.state, /curiosidad 40% · fatiga 12% · interés comercial sí/);
   assert.equal(view.provider.tone, 'ok');
   assert.equal(liveElapsedLabel(telemetry), '1 h 02 min');
 });
@@ -83,4 +88,11 @@ test('handles missing telemetry and degraded providers gracefully', () => {
   const rows = Object.fromEntries(silenced.rows.map((row) => [row.key, row.value]));
   assert.equal(rows.silence, 'tope de intervenciones consecutivas');
   assert.match(rows.note, /oferta retirada/);
+  const failing = buildAgentView({ ...telemetry, provider_state: 'degradado', provider_last_error: 'timeout' }, 1);
+  const failingRows = Object.fromEntries(failing.rows.map((row) => [row.key, row.value]));
+  assert.match(failingRows.provider, /degradado · timeout/);
+  assert.equal(failing.provider.tone, 'warn');
+  const tired = buildAgentView({ ...telemetry, fatigue: 0.9 }, 1);
+  const tiredRows = Object.fromEntries(tired.rows.map((row) => [row.key, row.tone]));
+  assert.equal(tiredRows.state, 'warn');
 });

@@ -213,7 +213,8 @@ The control center adds an **Inteligencia del Agente** panel with operational me
 
 intent, active topic, selected action, expression, recognized users, recalled memory (items/people/episodes), next
 evaluation countdown, LLM latency and first-token time, token usage, detected repetitions, last commercial mention,
-provider state, silence reason and the model's short operator note.
+provider state (including the last error), internal functional state (curiosity, fatigue, detected commercial interest),
+silence reason and the model's short operator note.
 
 Operator controls: modes `automático` / `manual` / `pausado`, **Siguiente turno** (force one decision), **Cancelar
 acción** (supersede audio and stop the current action), expression previews, demo module navigation and the ERP iframe.
@@ -245,7 +246,7 @@ Unchanged from the previous architecture (TTS, streaming, viseme analysis, avata
 
 | Piece | Detail |
 |---|---|
-| TTS | Deepgram Flux `/v2/speak`, voice `flux-valentina-es`, speed 0.6, expressivity −1 |
+| TTS | Deepgram Flux `/v2/speak`, voice `flux-valentina-es`, speed 0.8x, expressivity 0 (normal) |
 | Streaming | PCM read as it arrives; every sentence synthesized in parallel, played in order |
 | Phone numbers | 9-digit numbers read digit by digit; subtitles keep the digits |
 | Lip-sync | LPC formants → Spanish vowels, 19 ARKit channels at 60 FPS, 14-frame lookahead |
@@ -261,7 +262,7 @@ Unchanged from the previous architecture (TTS, streaming, viseme analysis, avata
 | Comment → voice, nothing playing (real server, real TTS) | 2.8–3.5 s | **3.2–4.0 s** typical, 4.0–6.9 s under provider peaks |
 | Decision → first PCM audio chunk (TTS first chunk) | ~0.8 s | **0.6–0.9 s** |
 | Comment arriving while another answer plays | ~1.2 s after that answer ends | decision packet 2.6–3.4 s after the comment; speaks ~0.7 s after the packet |
-| Urgent question interrupting an autonomous monologue | not automatic | cut **7.75 s before** the monologue's natural end, at a sentence boundary |
+| Urgent question interrupting an autonomous monologue | not automatic | cuts **2–8 s before** the monologue's natural end, at a sentence boundary |
 | Greeting/emoji during an answer | did not interrupt | does not interrupt (measured: previous turn ran to completion, answer waited 154 ms after it) |
 | 30 min with nobody watching | non-stop scripted monologues | 11 autonomous interventions / 29 silences, adaptive holds 9→18→36→60 s |
 | LLM calls per decision | 1 | **1** |
@@ -277,7 +278,8 @@ All variables live in `.env` (git-ignored); `.env.example` documents every one.
 | Variable | Purpose |
 |---|---|
 | `DEEPGRAM_API_KEY` | Voice (required for audio) |
-| `DEEPGRAM_VOICE_MODEL`, `DEEPGRAM_VOICE_SPEED`, `DEEPGRAM_VOICE_EXPRESSIVITY` | Voice tuning |
+| `DEEPGRAM_VOICE_MODEL`, `DEEPGRAM_VOICE_SPEED`, `DEEPGRAM_VOICE_EXPRESSIVITY` | Voice tuning: speed `0.8` (0.8x, range 0.5–1.5), expressivity `0` (normal, range −2…2) |
+| `DEEPGRAM_TTS_ENDPOINT`, `DEEPGRAM_TTS_WS_ENDPOINT` | `/v2/speak` REST/WebSocket endpoints (validated `https://`/`wss://`) |
 | `LLM_PROVIDER` | `opencode`, `anthropic`, `ollama` or `rules` (contingencies only) |
 | `OPENCODE_API_KEY`, `OPENCODE_MODEL`, `OPENCODE_BASE_URL` | OpenCode Go brain (DeepSeek V4.1 by default) |
 | `ANTHROPIC_API_KEY`, `LLM_MODEL` | Claude brain (optional) |
@@ -309,9 +311,10 @@ node --test web/test/*.test.mjs
 
 | Suite | Result |
 |---|---|
-| `cargo test --workspace` | **86 passed, 0 failed** — 35 cognitive-core unit, 16 live-scenario integrations, 21 orchestrator (LLM/audio/HTTP/agent), 5 commercial-brain, 2 director-protocol, 7 viseme-engine |
+| `cargo test --workspace` | **83 passed, 0 failed** — 33 cognitive-core unit, 16 live-scenario integrations, 20 orchestrator (LLM/audio/HTTP/agent), 5 commercial-brain, 2 director-protocol, 7 viseme-engine |
 | `node --test web/test/*.test.mjs` | **24 passed, 2 failed** — the two failures are the pre-existing avatar face-geometry tests (`the rounded O…`, `the eye overlays…`), identical before this work and unrelated to the brain |
-| `cargo clippy --workspace --all-targets` | new/modified crates clean; only the pre-existing `viseme-engine`/`director-protocol` doc/style warnings remain |
+| `cargo clippy --workspace --all-targets` | no warnings |
+| `cargo fmt --all -- --check` | workspace formatted (`rustfmt`) |
 
 The Rust scenarios cover the 30-minute broadcast without viewers, multiple users, complex technical questions,
 non-billing conversation, a returning viewer, repeated questions, a spontaneous topic change, resuming an interrupted
@@ -410,12 +413,12 @@ Tokens: ~9.7k per decision (cached system prompt + perception + response).
 
 | Measurement | Result |
 |---|---|
-| Comment → decision packet (nothing playing) | 3.3–5.5 s (includes the model's reasoning) |
+| Comment → decision packet (nothing playing) | 2.1–6.5 s (includes the model's reasoning) |
 | Decision packet → first PCM audio | 0.6–0.9 s |
-| Comment → voice | 4.0 s (3.2 s in the fastest run) |
+| Comment → voice | 3.0–4.0 s (depending on provider latency) |
 | Second viewer while an answer plays | packet 2.6 s after the comment, voice 3.2 s after the comment |
 | Greeting/emoji during an answer | does **not** interrupt; the previous turn completes |
-| Urgent question during a monologue | cut 7.75 s before the natural end, at a sentence boundary |
+| Urgent question during a monologue | cut 3.3 s before the natural end, at a sentence boundary |
 | Prompt injection / insult | HTTP 400 (never reaches the model) |
 | Forged `#V1` line inside a comment | accepted but sanitized; the decision is unaffected |
 | Duplicate speech in the packet | none |

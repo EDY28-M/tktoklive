@@ -160,10 +160,8 @@ impl DirectorCue {
                         return Err(ValidationError::InvalidTaxIdentifier(number.clone()));
                     }
                 }
-                DemoAction::SearchProduct { query } => {
-                    if query.chars().count() > 64 {
-                        return Err(ValidationError::QueryTooLong);
-                    }
+                DemoAction::SearchProduct { query } if query.chars().count() > 64 => {
+                    return Err(ValidationError::QueryTooLong);
                 }
                 _ => {}
             }
@@ -195,10 +193,7 @@ mod tests {
 
         let cue: DirectorCue = serde_json::from_str(raw_json).expect("valid director cue JSON");
         assert!(cue.validate().is_ok());
-        assert_eq!(
-            DemoModule::ProductsMigration.tenant_path(),
-            "/items"
-        );
+        assert_eq!(DemoModule::ProductsMigration.tenant_path(), "/items");
     }
 
     #[test]

@@ -22,14 +22,16 @@ pub mod scheduler;
 pub mod timeutil;
 
 pub use decision::{
-    parse_header_line, Capability, Decision, DecisionHeader, DecisionSource, FrameParser, HeaderError, Mood,
-    OfferIntent, PROTOCOL_TAG,
+    parse_header_line, Capability, Decision, DecisionHeader, DecisionSource, FrameParser,
+    HeaderError, Mood, OfferIntent, PROTOCOL_TAG,
 };
 pub use memory::{Episode, EpisodeKind, Exchange, MemoryContext, MemoryStore, Role, UserProfile};
 pub use perception::{CommentView, Importance, Perception, Trigger, ViewerView};
-pub use prompt::{build_decision_prompt, build_system_prompt, CommercialConfig};
-pub use quality::{evaluate_transcript, QualityReport, QualityThresholds, Speaker, TurnKind, TurnRecord};
-pub use scheduler::{
-    Admission, CognitiveScheduler, IdleKind, SchedulerConfig, SchedulerSnapshot,
+pub use prompt::{
+    build_decision_prompt, build_system_prompt, is_complex_question, CommercialConfig,
 };
+pub use quality::{
+    evaluate_transcript, QualityReport, QualityThresholds, Speaker, TurnKind, TurnRecord,
+};
+pub use scheduler::{Admission, CognitiveScheduler, IdleKind, SchedulerConfig, SchedulerSnapshot};
 pub use timeutil::{date_es, duration_es, peru_datetime, time_es, unix_now, PeruDateTime};
