@@ -28,6 +28,11 @@ export const NUMBER_FIELDS = Object.keys(RANGES);
 
 const MODEL_PATTERN = /^[A-Za-z0-9._:\/-]{1,64}$/;
 
+function roundNumber(value, digits = 2) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Number(number.toFixed(digits)) : value;
+}
+
 // Operator overrides win; otherwise the live (effective) value; otherwise the documented default.
 function pick(settings, effective, settingsKey, effectiveKey, fallback) {
   if (settings && settings[settingsKey] !== null && settings[settingsKey] !== undefined) {
@@ -52,15 +57,15 @@ export function settingsFormValues(config) {
     model: pick(settings, null, 'model', null, ''),
     reasoning: pick(settings, live, 'reasoning', 'reasoning', 'auto'),
     voice_model: pick(settings, voice, 'voice_model', 'model', 'flux-valentina-es'),
-    voice_speed: pick(settings, voice, 'voice_speed', 'speed', 0.8),
+    voice_speed: roundNumber(pick(settings, voice, 'voice_speed', 'speed', 0.8), 2),
     voice_expressivity: pick(settings, voice, 'voice_expressivity', 'expressivity', 0),
-    commercial_cooldown_secs: pick(settings, pacing, 'commercial_cooldown_secs', 'commercial_cooldown_secs', 240),
-    idle_min_secs: pick(settings, pacing, 'idle_min_secs', 'idle_min_secs', 6),
-    idle_max_secs: pick(settings, pacing, 'idle_max_secs', 'idle_max_secs', 55),
-    max_consecutive: pick(settings, pacing, 'max_consecutive', 'max_consecutive', 7),
-    silence_hold_secs: pick(settings, pacing, 'silence_hold_secs', 'silence_hold_secs', 9),
-    llm_calls_per_min: pick(settings, limits, 'llm_calls_per_min', 'llm_calls_per_min', 12),
-    token_budget_hour: pick(settings, limits, 'token_budget_hour', 'token_budget_hour', 500000),
+    commercial_cooldown_secs: roundNumber(pick(settings, pacing, 'commercial_cooldown_secs', 'commercial_cooldown_secs', 240), 0),
+    idle_min_secs: roundNumber(pick(settings, pacing, 'idle_min_secs', 'idle_min_secs', 6), 2),
+    idle_max_secs: roundNumber(pick(settings, pacing, 'idle_max_secs', 'idle_max_secs', 55), 2),
+    max_consecutive: roundNumber(pick(settings, pacing, 'max_consecutive', 'max_consecutive', 7), 0),
+    silence_hold_secs: roundNumber(pick(settings, pacing, 'silence_hold_secs', 'silence_hold_secs', 9), 2),
+    llm_calls_per_min: roundNumber(pick(settings, limits, 'llm_calls_per_min', 'llm_calls_per_min', 12), 0),
+    token_budget_hour: roundNumber(pick(settings, limits, 'token_budget_hour', 'token_budget_hour', 500000), 0),
   };
 }
 

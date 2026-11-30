@@ -36,6 +36,8 @@ test('fills the form preferring stored overrides over live values', () => {
   assert.equal(values.reasoning, 'auto');
   assert.equal(values.voice_speed, 0.8);
   assert.equal(values.voice_expressivity, 0);
+  // f32 artifacts from the API are rounded for the inputs
+  assert.equal(settingsFormValues({ settings: {}, effective: { ...config.effective, voice: { ...config.effective.voice, speed: 0.800000011920929 } } }).voice_speed, 0.8);
   assert.equal(values.idle_min_secs, 6);
   assert.equal(values.idle_max_secs, 55);
   assert.equal(values.token_budget_hour, 500000);

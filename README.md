@@ -19,11 +19,17 @@ For a disconnected status, confirm the upstream web service responds on port `12
 
 ## Operator pages
 
+Both pages reuse the Facturador PRO 4 admin design (Bootstrap 4 + `dashboard-system` theme vendored under
+`web/vendor/sunat/`): navy sidebar, IBM Plex, card panels and the same form language.
+
 | Page | URL | Use |
 |---|---|---|
 | Live studio | http://127.0.0.1:7878/ | Only the face and the demo browser (the on-air view) |
 | Configuration | http://127.0.0.1:7878/config | Expressions, chat simulator, agent telemetry and live settings (provider, model, reasoning, voice, pacing) |
 | OBS stage | http://127.0.0.1:7878/stage | Browser source for OBS |
+
+The demo portal refuses to be embedded cross-origin (`X-Frame-Options: SAMEORIGIN`): the live page detects it via
+`/api/demo` and shows a clean fallback, while OBS captures the portal directly for the broadcast.
 
 Settings changed in `/config` are validated and persisted to `.valentina/config.json` (git-ignored) and apply
 without restarting the orchestrator; secrets stay in `.env`.

@@ -1,0 +1,662 @@
+/* Valentina Control — extensions on top of the Facturador PRO admin theme (dashboard-system).
+ *
+ * The shell, sidebar, header, typography, buttons, fields, panels and badges come from
+ * /vendor/sunat/css/{bootstrap,system-theme}.css exactly as used by the billing system admin panel.
+ * This file only adds the pieces that panel does not have: the 9:16 live stage, the demo browser frame,
+ * the agent facts list, expression tiles, chat chips and small layout helpers.
+ */
+
+/* ---------------------------------------------------------------- layout */
+html.dashboard-system .vl-dashboard {
+  max-width: 1800px;
+  margin: 0 auto;
+}
+
+html.dashboard-system .vl-live-grid {
+  display: grid;
+  grid-template-columns: minmax(300px, 420px) minmax(0, 1fr);
+  gap: var(--sys-gap);
+  align-items: stretch;
+}
+
+html.dashboard-system .vl-config-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(340px, 1fr);
+  gap: var(--sys-gap);
+  align-items: start;
+}
+
+html.dashboard-system .vl-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sys-gap);
+  min-width: 0;
+}
+
+html.dashboard-system .vl-col > .system-panel,
+html.dashboard-system .vl-live-grid > .system-panel {
+  margin-bottom: 0;
+}
+
+html.dashboard-system .vl-flush {
+  padding: 0;
+  overflow: hidden;
+}
+
+html.dashboard-system .vl-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--system-border);
+}
+
+html.dashboard-system .vl-panel-head .system-panel-title {
+  margin: 0;
+}
+
+html.dashboard-system .vl-panel-body {
+  padding: 14px 16px;
+}
+
+html.dashboard-system .vl-nowrap {
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------ live stage */
+html.dashboard-system .vl-stage-wrap {
+  display: flex;
+  justify-content: center;
+  background: #0b1226;
+}
+
+html.dashboard-system .vl-stage {
+  position: relative;
+  width: 100%;
+  max-width: 420px;
+  aspect-ratio: 9 / 16;
+  max-height: calc(100vh - 190px);
+  background: radial-gradient(circle at 50% 34%, #1f2638 0%, #0b0d13 82%);
+  overflow: hidden;
+}
+
+html.dashboard-system #avatar-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+html.dashboard-system .vl-stage-top {
+  position: absolute;
+  z-index: 3;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+html.dashboard-system .vl-stage-bottom {
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 40px 14px 14px;
+  background: linear-gradient(0deg, rgba(6, 10, 22, 0.94) 0%, rgba(6, 10, 22, 0) 100%);
+}
+
+html.dashboard-system .vl-overlay-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 13px;
+  background: rgba(9, 15, 32, 0.72);
+  color: #e7ecff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+html.dashboard-system .vl-scene {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 12.5px;
+  color: #b9c4e4;
+  overflow: hidden;
+}
+
+html.dashboard-system .vl-scene span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.dashboard-system .vl-subtitle {
+  color: #f4f7ff;
+  font-size: 14.5px;
+  line-height: 1.45;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+  max-height: 6.6em;
+  overflow: hidden;
+}
+
+/* -------------------------------------------------------- demo browser */
+html.dashboard-system .vl-browser-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+html.dashboard-system .vl-url {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 13px;
+  color: var(--sys-ink2);
+  background: var(--sys-inset);
+  border: 1px solid var(--system-border);
+  border-radius: var(--sys-radius);
+  padding: 8px 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.dashboard-system .vl-browser-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 62vh;
+  border: 0;
+  background: #fff;
+}
+
+/* ------------------------------------------------------------- live bits */
+html.dashboard-system .vl-live-badge {
+  background: #e7f7ee;
+  color: #177a4a;
+}
+
+html.dashboard-system .vl-live-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22a061;
+  box-shadow: 0 0 0 3px rgba(34, 160, 97, 0.18);
+}
+
+html.dashboard-system .vl-uptime {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--sys-sub);
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+/* ----------------------------------------------------------- agent facts */
+html.dashboard-system .vl-facts {
+  margin: 0;
+}
+
+html.dashboard-system .vl-facts > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid #eef0f4;
+}
+
+html.dashboard-system .vl-facts > div:last-child {
+  border-bottom: 0;
+}
+
+html.dashboard-system .vl-facts dt {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--sys-sub);
+  flex: none;
+  max-width: 46%;
+}
+
+html.dashboard-system .vl-facts dd {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+html.dashboard-system .vl-facts dd.is-ok,
+html.dashboard-system .vl-value.is-ok {
+  color: #177a4a;
+}
+
+html.dashboard-system .vl-facts dd.is-warn,
+html.dashboard-system .vl-value.is-warn {
+  color: #a9690b;
+}
+
+html.dashboard-system .vl-facts dd.is-bad,
+html.dashboard-system .vl-value.is-bad {
+  color: #b3202f;
+}
+
+html.dashboard-system .vl-facts dd.is-muted {
+  color: var(--sys-sub);
+}
+
+/* badge tones (the agent panel and provider state reuse the system badge) */
+html.dashboard-system .system-badge.is-ok {
+  background: #e7f7ee;
+  color: #177a4a;
+}
+
+html.dashboard-system .system-badge.is-warn {
+  background: #fdf3e2;
+  color: #a9690b;
+}
+
+html.dashboard-system .system-badge.is-bad {
+  background: #fdebed;
+  color: #b3202f;
+}
+
+html.dashboard-system .system-badge.is-muted {
+  background: #eef0f4;
+  color: var(--sys-sub);
+}
+
+/* --------------------------------------------------------- expressions */
+html.dashboard-system .vl-expr-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+html.dashboard-system .vl-expr {
+  align-items: flex-start;
+  text-align: left;
+  font-family: inherit;
+  color: var(--system-ink);
+}
+
+html.dashboard-system .vl-expr.is-selected {
+  border-color: var(--system-blue);
+  background: #f3f5fd;
+}
+
+html.dashboard-system .vl-expr .vl-expr-title {
+  display: block;
+  font-size: 15.5px;
+  font-weight: 600;
+}
+
+html.dashboard-system .vl-expr .vl-expr-sub {
+  display: block;
+  font-size: 13.5px;
+  color: var(--sys-sub);
+}
+
+html.dashboard-system .vl-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  font-size: 14.5px;
+  color: var(--sys-ink2);
+  white-space: nowrap;
+}
+
+html.dashboard-system .vl-switch input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 42px;
+  height: 24px;
+  margin: 0;
+  border-radius: 999px;
+  background: #cbd1dc;
+  cursor: pointer;
+  transition: background 140ms ease;
+  flex: none;
+}
+
+html.dashboard-system .vl-switch input::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  transition: left 140ms ease;
+}
+
+html.dashboard-system .vl-switch input:checked {
+  background: var(--system-blue);
+}
+
+html.dashboard-system .vl-switch input:checked::after {
+  left: 21px;
+}
+
+/* ------------------------------------------------------------ chat form */
+html.dashboard-system .vl-chat-form {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+
+html.dashboard-system .vl-chat-form .system-field {
+  margin-bottom: 0;
+}
+
+html.dashboard-system .vl-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+html.dashboard-system .vl-chip {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid #cbd1dc;
+  border-radius: 16px;
+  background: #fff;
+  color: var(--sys-ink2);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+html.dashboard-system .vl-chip:hover {
+  border-color: var(--system-blue);
+  color: var(--system-blue);
+}
+
+/* --------------------------------------------------------- route buttons */
+html.dashboard-system .vl-route-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+html.dashboard-system .vl-route-btn {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid #cbd1dc;
+  border-radius: var(--sys-radius);
+  background: #fff;
+  color: var(--sys-ink2);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+html.dashboard-system .vl-route-btn:hover {
+  border-color: #b5bdcc;
+}
+
+html.dashboard-system .vl-route-btn.is-active {
+  border-color: var(--system-blue);
+  background: #f3f5fd;
+  color: var(--system-blue);
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------- settings form bits */
+html.dashboard-system .system-field input,
+html.dashboard-system .system-field textarea {
+  width: 100%;
+  height: var(--sys-ctl);
+  padding: 0 12px;
+  border: 1px solid #cbd1dc;
+  border-radius: var(--sys-radius);
+  background: #fff;
+  color: var(--system-ink);
+  font-size: 15px;
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+html.dashboard-system .system-field input:hover,
+html.dashboard-system .system-field textarea:hover {
+  border-color: #b5bdcc;
+}
+
+html.dashboard-system .system-field input:focus,
+html.dashboard-system .system-field textarea:focus {
+  border-color: var(--system-blue);
+  box-shadow: var(--sys-ring);
+}
+
+html.dashboard-system .system-field input.is-invalid,
+html.dashboard-system .system-field select.is-invalid {
+  border-color: #da3448;
+  box-shadow: 0 0 0 3px rgba(218, 52, 72, 0.14);
+}
+
+html.dashboard-system .vl-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+html.dashboard-system .vl-status {
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--sys-sub);
+}
+
+html.dashboard-system .vl-status.is-ok {
+  color: #177a4a;
+}
+
+html.dashboard-system .vl-status.is-error {
+  color: #b3202f;
+}
+
+html.dashboard-system .vl-errors {
+  margin: 10px 0 0;
+  padding: 10px 12px 10px 28px;
+  border-radius: var(--sys-radius);
+  background: #fdebed;
+  color: #b3202f;
+  font-size: 14px;
+}
+
+html.dashboard-system .vl-secret-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+html.dashboard-system .config-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 13px;
+  font-size: 13px;
+  font-weight: 500;
+  background: #eef0f4;
+  color: var(--sys-sub);
+}
+
+html.dashboard-system .config-chip.is-ok {
+  background: #e7f7ee;
+  color: #177a4a;
+}
+
+html.dashboard-system .config-chip.is-missing {
+  background: #fdebed;
+  color: #b3202f;
+}
+
+/* ------------------------------------------------------------- JSON panel */
+html.dashboard-system .vl-json {
+  max-height: 260px;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--system-border);
+  border-radius: var(--sys-radius);
+  background: var(--sys-inset);
+  color: #2a3249;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* --------------------------------------------------------------- footer */
+html.dashboard-system .vl-sidebar-provider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 9px;
+  color: #c9d1f2;
+  font-size: 14px;
+  text-decoration: none !important;
+}
+
+html.dashboard-system .vl-sidebar-provider small {
+  display: block;
+  font-size: 12.5px;
+  color: #8f9ac8;
+}
+
+html.dashboard-system .vl-provider-dot {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 50%;
+  background: #8f9ac8;
+}
+
+html.dashboard-system .vl-provider-dot.is-ok {
+  background: #33c07f;
+}
+
+html.dashboard-system .vl-provider-dot.is-warn {
+  background: #e0a63b;
+}
+
+html.dashboard-system .vl-provider-dot.is-bad {
+  background: #e0576a;
+}
+
+html.dashboard-system .system-sidebar-compact .vl-sidebar-provider small,
+html.dashboard-system .system-sidebar-compact .vl-sidebar-provider .vl-provider-copy {
+  display: none;
+}
+
+html.dashboard-system .vl-hidden {
+  display: none !important;
+}
+
+/* ------------------------------------------------------------ responsive */
+@media (max-width: 1180px) {
+  html.dashboard-system .vl-live-grid,
+  html.dashboard-system .vl-config-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  html.dashboard-system .vl-stage {
+    max-height: none;
+  }
+}
+
+@media (max-width: 720px) {
+  html.dashboard-system .vl-chat-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  html.dashboard-system .system-page-heading {
+    align-items: flex-start;
+  }
+}
+
+/* ----------------------------------------------------- header / heading bits */
+html.dashboard-system .system-account-name {
+  line-height: 1.2;
+}
+
+html.dashboard-system .system-account-name small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--sys-sub);
+}
+
+html.dashboard-system .system-page-actions .system-segmented {
+  margin: 0;
+  align-self: center;
+  min-width: 300px;
+}
+
+html.dashboard-system .system-page-actions .system-button {
+  height: var(--sys-ctl);
+}
+
+/* -------------------------------------------- demo portal embedding fallback */
+html.dashboard-system .vl-embed-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 62vh;
+  padding: 32px;
+  text-align: center;
+  background: var(--sys-inset);
+  color: var(--sys-ink2);
+}
+
+html.dashboard-system .vl-embed-fallback .sys-icon {
+  width: 44px;
+  height: 44px;
+  color: #9aa4bd;
+}
+
+html.dashboard-system .vl-embed-fallback h3 {
+  margin: 6px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--system-ink);
+}
+
+html.dashboard-system .vl-embed-fallback p {
+  max-width: 460px;
+  margin: 0;
+  font-size: 14.5px;
+  color: var(--sys-sub);
+}
+
+html.dashboard-system .vl-embed-fallback .system-button {
+  margin-top: 8px;
+}

@@ -1,5 +1,5 @@
-// Configuration page: operator controls, agent telemetry and runtime settings.
-// The live studio (/ ) only shows the face and the demo browser; everything else is here.
+// Configuration page (admin theme): operator controls, agent telemetry and runtime settings.
+// The live studio (/) only shows the face and the demo browser; everything else is here.
 
 import { buildAgentView, liveElapsedLabel } from '/js/agent-panel.js';
 import {
@@ -32,16 +32,17 @@ const FIELD_IDS = {
 const statusEl = document.getElementById('cfg-status');
 const errorsEl = document.getElementById('cfg-errors');
 const agentRows = document.getElementById('agent-rows');
-const modeBadge = document.getElementById('cfg-mode-badge');
 const voiceSpec = document.getElementById('voice-spec');
 const directorJson = document.getElementById('director-json');
+const providerDot = document.getElementById('provider-dot');
+const providerLabel = document.getElementById('provider-label');
+const providerState = document.getElementById('provider-state');
+const sessionRoute = document.getElementById('session-route');
 
 let currentConfig = null;
 let lastTelemetry = null;
 let lastTelemetryAt = 0;
 let activeMode = 'automatic';
-let activeExpression = null;
-let activeRoute = '/dashboard';
 
 async function request(path, options) {
   const response = await fetch(path, options);
@@ -60,6 +61,17 @@ function setBadge(element, tone, label) {
   element.textContent = label;
   element.classList.remove('is-ok', 'is-warn', 'is-bad', 'is-muted');
   element.classList.add('is-' + (tone || 'muted'));
+}
+
+function setProvider(label, state) {
+  if (label) providerLabel.textContent = label;
+  if (state) providerState.textContent = state;
+  if (!providerDot) return;
+  providerDot.classList.remove('is-ok', 'is-warn', 'is-bad');
+  const normalized = String(state || '').toLowerCase();
+  providerDot.classList.add(
+    normalized === 'listo' ? 'is-ok' : normalized === 'degradado' ? 'is-warn' : normalized ? 'is-bad' : 'is-ok',
+  );
 }
 
 // ------------------------------------------------------------------ settings
@@ -85,7 +97,7 @@ function renderProviderSelect() {
 function renderModelHints() {
   const modelInput = document.getElementById('cfg-model');
   const datalist = document.getElementById('cfg-model-options');
-  const options = providerOptions(currentConfig);
+  const options = providerOptions(currentConfig || {});
   datalist.replaceChildren(
     ...options
       .filter((option) => option.defaultModel)
@@ -97,7 +109,7 @@ function renderModelHints() {
       }),
   );
   const selected = document.getElementById('cfg-provider').value;
-  const defaultModel = providerDefaultModel(currentConfig, selected);
+  const defaultModel = providerDefaultModel(currentConfig || {}, selected);
   modelInput.placeholder = defaultModel ? 'por defecto: ' + defaultModel : 'modelo del proveedor';
 }
 
@@ -124,7 +136,7 @@ function readForm() {
 }
 
 function clearFieldErrors() {
-  document.querySelectorAll('.config-field input, .config-field select').forEach((element) => {
+  document.querySelectorAll('.system-field input, .system-field select').forEach((element) => {
     element.classList.remove('is-invalid');
   });
   errorsEl.replaceChildren();
@@ -176,6 +188,8 @@ function renderEffective() {
     voice.textContent =
       'Activo: ' + effective.model + ' · ' + Number(effective.speed).toFixed(2) + 'x · expresividad ' + effective.expressivity;
   }
+  const provider = currentConfig.effective.provider || {};
+  setProvider(provider.label, provider.state);
 }
 
 async function loadConfig() {
@@ -240,20 +254,18 @@ async function resetConfig() {
 function renderAgentPanel() {
   if (!lastTelemetry) return;
   const view = buildAgentView(lastTelemetry, Date.now());
-  const container = agentRows;
-  if (!container) return;
+  if (!agentRows) return;
   const elapsed = Date.now() - lastTelemetryAt;
   const remaining = Math.max(0, Number(lastTelemetry.next_evaluation_ms || 0) - elapsed);
-  container.replaceChildren(
+  agentRows.replaceChildren(
     ...view.rows.map((row) => {
       const item = document.createElement('div');
-      item.className = 'agent-row';
       item.dataset.key = row.key;
-      const label = document.createElement('span');
-      label.className = 'agent-label';
+      const label = document.createElement('dt');
       label.textContent = row.label;
-      const value = document.createElement('span');
-      value.className = 'agent-value' + (row.tone ? ' is-' + row.tone : '');
+      const value = document.createElement('dd');
+      value.dataset.key = row.key;
+      value.className = row.tone ? 'is-' + row.tone : '';
       value.textContent = row.key === 'next' ? 'en ' + Math.max(0, Math.ceil(remaining / 1000)) + ' s' : row.value;
       item.append(label, value);
       return item;
@@ -261,8 +273,9 @@ function renderAgentPanel() {
   );
   setBadge(document.getElementById('agent-provider-badge'), view.provider.tone, view.provider.label);
   if (lastTelemetry.live_elapsed_secs !== undefined) {
-    modeBadge.textContent = 'live ' + liveElapsedLabel(lastTelemetry);
+    document.getElementById('kpi-uptime').textContent = liveElapsedLabel(lastTelemetry);
   }
+  setProvider(lastTelemetry.provider, lastTelemetry.provider_state);
 }
 
 function applyTelemetry(telemetry) {
@@ -272,8 +285,8 @@ function applyTelemetry(telemetry) {
 }
 
 function updateCountdown() {
-  if (!lastTelemetry) return;
-  const row = agentRows && agentRows.querySelector('.agent-row[data-key="next"] .agent-value');
+  if (!lastTelemetry || !agentRows) return;
+  const row = agentRows.querySelector('dd[data-key="next"]');
   if (!row) return;
   const elapsed = Date.now() - lastTelemetryAt;
   const remaining = Math.max(0, Number(lastTelemetry.next_evaluation_ms || 0) - elapsed);
@@ -284,9 +297,11 @@ setInterval(updateCountdown, 500);
 
 // ---------------------------------------------------------------- live state
 function highlightExpression(key) {
-  activeExpression = key;
-  document.querySelectorAll('.expr-btn').forEach((button) => {
-    button.classList.toggle('is-active', button.dataset.expr === key);
+  document.querySelectorAll('.vl-expr').forEach((label) => {
+    const selected = label.dataset.expr === key;
+    label.classList.toggle('is-selected', selected);
+    const input = label.querySelector('input');
+    if (input) input.checked = selected;
   });
 }
 
@@ -295,13 +310,15 @@ function highlightMode(mode) {
   document.querySelectorAll('.mode-btn').forEach((button) => {
     button.classList.toggle('is-active', button.dataset.mode === mode);
   });
+  const badge = document.getElementById('kpi-mode');
+  if (badge) badge.textContent = MODE_LABELS[mode] || mode;
 }
 
 function highlightRoute(route) {
-  activeRoute = route;
   document.querySelectorAll('.erp-nav-btn').forEach((button) => {
     button.classList.toggle('is-active', button.dataset.route === route);
   });
+  if (sessionRoute) sessionRoute.textContent = route;
   const status = document.getElementById('route-status');
   if (status) status.textContent = 'Pantalla solicitada: net.localhost:8080' + route;
 }
@@ -315,6 +332,7 @@ function applyPacket(packet) {
   if (!packet.cue) {
     if (packet.mode) highlightMode(packet.mode);
     if (packet.active_route) highlightRoute(packet.active_route);
+    applyTelemetry(packet.agent);
     return;
   }
 
@@ -328,6 +346,7 @@ function applyPacket(packet) {
     document.getElementById('kpi-leads').textContent = packet.stats.interested_leads;
   }
   directorJson.textContent = JSON.stringify(packet.cue, null, 2);
+  applyTelemetry(packet.agent);
 }
 
 fetch('/api/state')
@@ -343,9 +362,10 @@ events.onmessage = (event) => {
 };
 
 // ------------------------------------------------------------------- controls
-document.querySelectorAll('.expr-btn').forEach((button) => {
-  button.addEventListener('click', async () => {
-    const expression = button.dataset.expr;
+document.querySelectorAll('input[name="vl-expression"]').forEach((input) => {
+  input.addEventListener('change', async () => {
+    if (!input.checked) return;
+    const expression = input.value;
     const speakPreview = document.getElementById('speak-on-expr-toggle').checked;
     highlightExpression(expression);
     await request('/api/expression', {
@@ -422,4 +442,5 @@ document.getElementById('cfg-reload').addEventListener('click', loadConfig);
 document.getElementById('cfg-reset').addEventListener('click', resetConfig);
 document.getElementById('cfg-provider').addEventListener('change', renderModelHints);
 
+highlightExpression('carismatica');
 loadConfig();

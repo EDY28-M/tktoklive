@@ -210,12 +210,19 @@ moderated/dropped comments, no private data, no analytics identifiers.
 
 ## Operator console
 
-The operator UI is split in two pages:
+The operator UI reuses the **Facturador PRO 4 system panel design** (Bootstrap 4 + the `dashboard-system` theme,
+vendored under `web/vendor/sunat/`): navy sidebar, IBM Plex Sans, card panels, segmented controls, KPI tiles and the
+same form/badge language as the billing system the audience sees. It is split in two pages:
 
 - **Live studio** (`/`): only the 3D presenter and the demo browser the audience sees. It shows the current expression,
   scene, route, live subtitle and operating mode; no controls.
 - **Configuration** (`/config`): everything else — expression presets, chat simulator, **Inteligencia del Agente**
   telemetry, session stats, on-screen module commands and the runtime settings form.
+
+The live browser panel embeds the demo portal only when it allows framing. The billing portal answers
+`X-Frame-Options: SAMEORIGIN`, so the page probes the headers through `GET /api/demo` and shows a clean fallback
+("vista previa no disponible", open in a window) instead of a blank frame; OBS captures the portal directly for the
+broadcast. The 3D avatar also degrades gracefully when the browser has no WebGL: the panel keeps working without it.
 
 ### Inteligencia del Agente panel
 
@@ -260,6 +267,7 @@ only to pick up a new binary/build, not to apply settings.
 | GET | `/api/config` | Effective configuration, available providers and credential presence (never the secrets) |
 | POST | `/api/config` | Partial runtime update (validated + persisted); `{"reset": true}` returns to the environment defaults |
 | POST | `/api/route` | Operator forces an authorized demo route (same whitelist as the model) |
+| GET | `/api/demo` | Demo portal URL and whether it can be embedded (`X-Frame-Options`/`CSP` probe) |
 
 ### SSE events
 
@@ -479,6 +487,7 @@ Tokens: ~9.7k per decision (cached system prompt + perception + response).
 | Evaluation scenarios | `tests/eval/*.json` |
 | Live studio page | `web/index.html`, `web/js/main-page.js` |
 | Configuration page, settings form and agent panel | `web/config.html`, `web/js/config-page.js`, `web/js/config-form.js`, `web/js/agent-panel.js` |
+| Admin theme (vendored from Facturador PRO 4) and page extensions | `web/vendor/sunat/` (bootstrap, `system-theme.css`, IBM Plex fonts, icon sprite), `web/css/valentina-admin.css`, `web/js/valentina-shell.js` |
 | Runtime settings persistence | `crates/orchestrator/src/settings.rs` |
 | Knowledge base | `knowledge/*.md` |
 

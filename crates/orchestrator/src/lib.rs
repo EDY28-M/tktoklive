@@ -224,6 +224,56 @@ fn flux_config_from_env() -> DeepgramFluxConfig {
     config.sanitized()
 }
 
+/// Demo billing-system base URL used by the live browser panel and the operator links.
+fn demo_base_url() -> String {
+    env::var("DEMO_APP_BASE_URL")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| value.starts_with("http://") || value.starts_with("https://"))
+        .unwrap_or_else(|| "http://net.localhost:8080".to_string())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Whether the demo portal allows being embedded in the live page. Laravel sends `X-Frame-Options: SAMEORIGIN`,
+/// which makes a cross-origin iframe render blank: the page then shows a clean fallback instead of a broken frame.
+async fn demo_embeddability() -> serde_json::Value {
+    let url = demo_base_url();
+    let output = tokio::process::Command::new("curl")
+        .args(["-sSI", "--max-time", "3", &url])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await;
+    match output {
+        Ok(output) => {
+            let headers = String::from_utf8_lossy(&output.stdout).to_lowercase();
+            let frame_option = headers
+                .lines()
+                .find(|line| line.starts_with("x-frame-options:"))
+                .map(|line| line.trim().to_string());
+            let csp_blocks = headers
+                .lines()
+                .find(|line| line.starts_with("content-security-policy:"))
+                .is_some_and(|line| line.contains("frame-ancestors"));
+            let embeddable = frame_option.is_none() && !csp_blocks;
+            serde_json::json!({
+                "url": url,
+                "reachable": output.status.success() || !output.stdout.is_empty(),
+                "embeddable": embeddable,
+                "frame_option": frame_option,
+                "reason": if embeddable { None } else { Some("El portal envía X-Frame-Options/CSP y no permite vista embebida.") },
+            })
+        }
+        Err(error) => serde_json::json!({
+            "url": url,
+            "reachable": false,
+            "embeddable": false,
+            "frame_option": serde_json::Value::Null,
+            "reason": format!("No se pudo contactar el portal: {error}"),
+        }),
+    }
+}
+
 /// Provider key of the active backend, for the configuration page (`opencode`, `anthropic`, `ollama`, `rules`).
 fn provider_key(label: &str) -> &'static str {
     if label.starts_with("opencode/") {
@@ -1252,6 +1302,10 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
         ("GET", "/api/memory") => {
             let guard = state.lock().await;
             let body = serde_json::to_vec(&guard.agent.memory_summary()).unwrap_or_default();
+            write_response(&mut stream, "200 OK", "application/json", &body).await;
+        }
+        ("GET", "/api/demo") => {
+            let body = serde_json::to_vec(&demo_embeddability().await).unwrap_or_default();
             write_response(&mut stream, "200 OK", "application/json", &body).await;
         }
         ("GET", "/api/config") => {
