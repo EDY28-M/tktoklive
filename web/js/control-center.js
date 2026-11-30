@@ -1,4 +1,5 @@
 import { ValentinaAvatarStage } from '/js/avatar-stage.js';
+import { buildAgentView, liveElapsedLabel } from '/js/agent-panel.js';
 
 const canvas = document.getElementById('avatar-canvas');
 const erpBase = 'http://net.localhost:8080';
@@ -49,7 +50,62 @@ function syncErpRoute(routePath) {
   });
 }
 
+// --- Agent intelligence panel -------------------------------------------------
+let lastTelemetry = null;
+let lastTelemetryAt = 0;
+
+function setBadge(element, tone, label) {
+  if (!element) return;
+  element.textContent = label;
+  element.classList.remove('is-ok', 'is-warn', 'is-bad', 'is-muted');
+  element.classList.add(`is-${tone || 'muted'}`);
+}
+
+function renderAgentPanel() {
+  if (!lastTelemetry) return;
+  const view = buildAgentView(lastTelemetry, Date.now());
+  document.getElementById('agent-intent').textContent =
+    lastTelemetry.intent ? `${lastTelemetry.capability ?? lastTelemetry.intent}` : '—';
+  document.getElementById('agent-topic').textContent = lastTelemetry.topic ?? '—';
+  document.getElementById('agent-live').textContent = liveElapsedLabel(lastTelemetry);
+  setBadge(document.getElementById('agent-provider-badge'), view.provider.tone, view.provider.label);
+
+  const container = document.getElementById('agent-rows');
+  if (!container) return;
+  const elapsedSinceUpdate = Date.now() - lastTelemetryAt;
+  const remaining = Math.max(0, Number(lastTelemetry.next_evaluation_ms ?? 0) - elapsedSinceUpdate);
+  container.replaceChildren(
+    ...view.rows.map((row) => {
+      const item = document.createElement('div');
+      item.className = 'agent-row';
+      item.dataset.key = row.key;
+      const label = document.createElement('span');
+      label.className = 'agent-label';
+      label.textContent = row.label;
+      const value = document.createElement('span');
+      value.className = `agent-value${row.tone ? ` is-${row.tone}` : ''}`;
+      value.textContent = row.key === 'next' ? `en ${Math.max(0, Math.ceil(remaining / 1000))} s` : row.value;
+      item.append(label, value);
+      return item;
+    }),
+  );
+}
+
+function applyAgentTelemetry(telemetry) {
+  lastTelemetry = telemetry;
+  lastTelemetryAt = Date.now();
+  renderAgentPanel();
+}
+
+setInterval(() => {
+  if (lastTelemetry) renderAgentPanel();
+}, 500);
+
 function applyBroadcastPacket(pkt) {
+  if (pkt?.kind === 'agent' && pkt.agent) {
+    applyAgentTelemetry(pkt.agent);
+    return;
+  }
   if (pkt?.kind === 'audio_chunk') {
     if (pkt.subtitle) document.getElementById('speech-subtitle').textContent = pkt.subtitle;
     return stage.pushAudioChunk(pkt);
@@ -66,6 +122,7 @@ function applyBroadcastPacket(pkt) {
     document.getElementById('kpi-leads').textContent = pkt.stats.interested_leads;
   }
 
+  if (pkt.agent) applyAgentTelemetry(pkt.agent);
   document.getElementById('active-scene-label').textContent = `${pkt.cue.scene} · ${pkt.cue.sales_stage}`;
   document.getElementById('speech-subtitle').textContent = pkt.cue.speech;
   document.getElementById('director-json').textContent = JSON.stringify(pkt.cue, null, 2);
@@ -119,23 +176,34 @@ document.querySelectorAll('.mode-btn').forEach((btn) => {
   });
 });
 
-// 4. Next Turn button
+// 4. Agent buttons: force an evaluation or cancel the current action
 document.getElementById('btn-next-turn').addEventListener('click', async () => {
-  const res = await fetch('/api/next-turn', { method: 'POST' });
-  const pkt = await res.json();
-  applyBroadcastPacket(pkt);
+  await fetch('/api/next-turn', { method: 'POST' });
+});
+
+document.getElementById('btn-cancel-action').addEventListener('click', async () => {
+  await fetch('/api/agent/cancel', { method: 'POST' });
 });
 
 // 5. Chat Form & Quick Scenario Chips
 async function submitViewerComment(username, text) {
   if (!text) return;
-  const res = await fetch('/api/comment', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, text }),
-  });
-  const pkt = await res.json();
-  if (pkt && pkt.cue) applyBroadcastPacket(pkt);
+  const status = document.getElementById('chat-status');
+  try {
+    const res = await fetch('/api/comment', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, text }),
+    });
+    const pkt = await res.json();
+    if (!res.ok || !pkt.accepted) {
+      if (status) status.textContent = `Comentario descartado: ${pkt.reason ?? 'moderación'}`;
+      return;
+    }
+    if (status) status.textContent = `Comentario aceptado (${pkt.queued} en cola). La decisión llega por SSE.`;
+  } catch (_) {
+    if (status) status.textContent = 'No se pudo enviar el comentario al orquestador.';
+  }
 }
 
 document.getElementById('chat-form').addEventListener('submit', async (ev) => {

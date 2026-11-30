@@ -13,3 +13,4 @@ avatar-pipeline/checkpoints/
 avatar-pipeline/validation/
 *.fbx
 avatar-pipeline/**/*.glb
+.valentina/

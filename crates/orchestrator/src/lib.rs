@@ -1,0 +1,1410 @@
+//! Valentina live orchestrator: HTTP/SSE control surface, Deepgram Flux TTS streaming, 60 FPS ARKit viseme
+//! generation, the avatar/dashboard event bus and the cognitive agent loop.
+//!
+//! The director no longer decides what Valentina says. It owns the technical execution (audio, visemes, demo routes,
+//! operator commands) while [`agent`] runs the perception -> decision -> action -> memory loop that decides **what to do
+//! next**, one validated decision frame per turn.
+
+pub mod agent;
+pub mod llm;
+
+use agent::{AgentEvent, AgentRuntime, AgentTelemetry};
+use cognitive_core::prompt::{build_system_prompt, CommercialConfig};
+use cognitive_core::scheduler::SchedulerConfig;
+use cognitive_core::timeutil::{date_es, unix_now};
+use commercial_brain::{ConsultativeResponder, LiveComment, LiveEventQueue, QueuedQuestion};
+use director_protocol::{AvatarEmotion, AvatarGesture, BroadcastScene, DirectorCue, GazeTarget, SalesStage};
+use llm::LlmBackend;
+use serde::{Deserialize, Serialize};
+use std::env;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{broadcast, mpsc, Mutex};
+use tracing::{error, info, warn};
+use viseme_engine::{ArkitFrame, DeepgramFluxConfig, SpeechVisemeAnalyzer};
+
+/// Operating mode controlled from the Supervisor Control Dashboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OperatingMode {
+    Automatic,
+    Manual,
+    Paused,
+}
+
+impl OperatingMode {
+    pub const fn label_es(self) -> &'static str {
+        match self {
+            Self::Automatic => "automático",
+            Self::Manual => "manual",
+            Self::Paused => "pausado",
+        }
+    }
+}
+
+/// What the scheduler is currently allowed to do with a comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnKind {
+    Reply,
+    Monologue,
+}
+
+/// Complete broadcast telemetry and state snapshot served to the Control Dashboard, the SSE stream and the 3D renderer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BroadcastTurnPacket {
+    pub mode: OperatingMode,
+    pub voice_model: String,
+    pub voice_speed: f32,
+    pub voice_expressivity: i8,
+    pub active_expression: Option<String>,
+    pub cue: DirectorCue,
+    pub active_route: String,
+    pub viseme_frames: Vec<ArkitFrame>,
+    pub audio_wav_base64: Option<String>,
+    pub pending_queue: Vec<QueuedQuestion>,
+    pub stats: BroadcastStats,
+    /// Monotonic turn id; streamed audio chunks carry it so clients drop chunks of superseded turns.
+    #[serde(default)]
+    pub turn_id: u64,
+    /// True when the audio follows as `audio_chunk` SSE events instead of `audio_wav_base64`.
+    #[serde(default)]
+    pub streaming: bool,
+    /// Operational telemetry of the cognitive loop (intent, memory, tokens, provider state).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentTelemetry>,
+}
+
+/// One slice of a streamed turn: raw `linear16` mono PCM plus the ARKit frames for (roughly) the same span.
+/// Frame times are relative to the start of the turn, in the same clock as the concatenated audio.
+#[derive(Debug, Clone, Serialize)]
+pub struct AudioChunkEvent {
+    pub kind: &'static str,
+    pub turn_id: u64,
+    pub seq: u32,
+    pub sample_rate: u32,
+    pub pcm_base64: String,
+    pub frames: Vec<ArkitFrame>,
+    pub r#final: bool,
+    /// Full subtitle so far; set on the first chunk of each sentence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BroadcastStats {
+    pub questions_answered: u64,
+    pub idle_segments_spoken: u64,
+    pub interested_leads: u64,
+    pub decisions: u64,
+    pub silences: u64,
+    pub llm_failures: u64,
+    pub commercial_mentions: u64,
+}
+
+/// Audio bookkeeping of the turn being played, used to cut a monologue at a sentence boundary instead of mid-word.
+#[derive(Debug, Clone)]
+pub struct TurnAudio {
+    pub turn_id: u64,
+    /// When the first PCM chunk reached the clients (None until then).
+    pub first_audio_at: Option<Instant>,
+    /// End of each synthesized sentence, in milliseconds from the start of the turn.
+    pub sentence_ends_ms: Vec<u64>,
+    /// True when the turn is an explanation/demo worth not interrupting for a greeting.
+    pub useful: bool,
+}
+
+pub struct AppState {
+    pub mode: OperatingMode,
+    pub flux_config: DeepgramFluxConfig,
+    pub deepgram_api_key: Option<String>,
+    pub queue: LiveEventQueue,
+    /// Deterministic, verified answers used only as contingency when the model fails.
+    pub responder: ConsultativeResponder,
+    pub last_packet: Option<BroadcastTurnPacket>,
+    pub stats: BroadcastStats,
+    pub event_tx: broadcast::Sender<String>,
+    /// Id of the turn currently allowed to stream audio; a new turn supersedes (and cancels) the previous one.
+    pub turn_seq: u64,
+    /// Free-form decision model; `None` keeps the scripted contingencies.
+    pub llm: Option<LlmBackend>,
+    /// Static persona + rules + protocol + `knowledge/` (byte-stable so providers reuse its cache).
+    pub llm_system: Arc<String>,
+    /// Bumped per show job; a newer job cancels an older one still waiting for its first sentence.
+    pub job_seq: u64,
+    /// The turn whose audio is streaming (set when it starts speaking, cleared by `finish_job`).
+    pub active_job: Option<(u64, TurnKind)>,
+    /// A decision is being generated (perception -> model -> first sentence) but is not speaking yet.
+    pub deciding: bool,
+    /// What kind of turn is being prepared (a comment may preempt a prepared monologue).
+    pub deciding_kind: Option<TurnKind>,
+    /// When the last streamed turn finishes playing on the clients (estimate).
+    pub speaking_until: Instant,
+    /// Kind of the turn currently heard.
+    pub audible_kind: TurnKind,
+    /// Cognitive runtime: memory, scheduler, agent state, provider health and telemetry.
+    pub agent: AgentRuntime,
+    /// Wakes the agent loop on comments, operator commands and turn completions.
+    pub agent_tx: Option<mpsc::UnboundedSender<AgentEvent>>,
+    /// Sentence boundaries of the turn being played.
+    pub turn_audio: Option<TurnAudio>,
+    pub live_started_unix: u64,
+    pub started_at: Instant,
+}
+
+impl AppState {
+    pub fn notify_agent(&self, event: AgentEvent) {
+        if let Some(tx) = &self.agent_tx {
+            let _ = tx.send(event);
+        }
+    }
+
+    /// Next sentence boundary of the turn being played, if any.
+    pub fn next_sentence_boundary(&self, now: Instant) -> Option<Instant> {
+        let audio = self.turn_audio.as_ref()?;
+        let first = audio.first_audio_at?;
+        audio
+            .sentence_ends_ms
+            .iter()
+            .map(|end_ms| first + Duration::from_millis(*end_ms))
+            .find(|at| *at > now)
+    }
+}
+
+/// Loads `.env` from the current directory (public for the offline evaluation binaries).
+pub fn load_environment() {
+    load_dotenv(Path::new(".env"));
+}
+
+/// Loads `.env` key-value pairs without external crate bloat.
+fn load_dotenv(path: &Path) {
+    if let Ok(content) = std::fs::read_to_string(path) {
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            if let Some((k, v)) = trimmed.split_once('=') {
+                let key = k.trim();
+                let val = v.trim();
+                if env::var(key).is_err() && !val.is_empty() {
+                    env::set_var(key, val);
+                }
+            }
+        }
+    }
+}
+
+/// Base64 encoder (RFC 4648) without external crate dependencies.
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// Maps the 6 Spanish character-sheet expression presets to verified `DirectorCue` traits and sample lines.
+pub fn map_expression_preset(name: &str) -> Option<(AvatarEmotion, AvatarGesture, GazeTarget, &'static str)> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "alegre" => Some((
+            AvatarEmotion::Enthusiastic,
+            AvatarGesture::WelcomeWave,
+            GazeTarget::Camera,
+            "¡Qué alegría saludarte! Mira qué fácil es ordenar tu negocio y facturar a SUNAT sin estrés.",
+        )),
+        "pensativa" => Some((
+            AvatarEmotion::Thoughtful,
+            AvatarGesture::HeadTiltListen,
+            GazeTarget::ThoughtfulUpRight,
+            "Déjame analizar bien tu caso... si manejas varios almacenes y compras a crédito, esto te va a ahorrar horas.",
+        )),
+        "sorprendida" => Some((
+            AvatarEmotion::Surprised,
+            AvatarGesture::OpenHandExplain,
+            GazeTarget::Camera,
+            "¡Wow, dos mil productos en Excel! No te preocupes, nuestra plantilla oficial los importa todos en segundos.",
+        )),
+        "confiada" => Some((
+            AvatarEmotion::Attentive,
+            AvatarGesture::NodAffirmative,
+            GazeTarget::Camera,
+            "Cuenta con total seguridad: cada comprobante valida el RUC y cumple las normas vigentes de SUNAT.",
+        )),
+        "preocupada" => Some((
+            AvatarEmotion::Understanding,
+            AvatarGesture::HeadTiltListen,
+            GazeTarget::Camera,
+            "Te entiendo perfectamente, perder el control del inventario o recibir una multa de SUNAT genera mucho agobio.",
+        )),
+        "carismatica" => Some((
+            AvatarEmotion::Friendly,
+            AvatarGesture::OpenHandExplain,
+            GazeTarget::Camera,
+            "¡Claro que sí! Te enseño en vivo cómo funciona el sistema paso a paso para que lo pruebes hoy mismo.",
+        )),
+        _ => None,
+    }
+}
+
+/// Maps an `AvatarEmotion` back to its canonical Spanish expression card key.
+pub fn default_expression_for_emotion(emotion: AvatarEmotion) -> &'static str {
+    match emotion {
+        AvatarEmotion::Enthusiastic => "alegre",
+        AvatarEmotion::Thoughtful => "pensativa",
+        AvatarEmotion::Surprised => "sorprendida",
+        AvatarEmotion::Attentive => "confiada",
+        AvatarEmotion::Understanding => "preocupada",
+        AvatarEmotion::Friendly => "carismatica",
+    }
+}
+
+/// Resolves a static asset URL path strictly under `web/{css,js,vendor,assets}/...`, rejecting any traversal.
+pub fn resolve_safe_web_path(url_path: &str) -> Option<PathBuf> {
+    let clean = url_path.split('?').next().unwrap_or(url_path);
+    let rel = clean.strip_prefix('/')?;
+    let allowed_prefixes = ["css/", "js/", "vendor/", "assets/"];
+    if !allowed_prefixes.iter().any(|p| rel.starts_with(p)) {
+        return None;
+    }
+    if rel.contains('\0') {
+        return None;
+    }
+
+    let candidate = Path::new(rel);
+    for comp in candidate.components() {
+        match comp {
+            Component::Normal(_) => {}
+            _ => return None,
+        }
+    }
+
+    Some(Path::new("web").join(candidate))
+}
+
+fn mime_type_for_path(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "application/javascript; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "glb" => "model/gltf-binary",
+        "gltf" => "model/gltf+json",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "svg" => "image/svg+xml",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Today's date in Peru (UTC-5), spelled out, so the model never invents what day it is.
+pub fn peru_today() -> String {
+    date_es(unix_now())
+}
+
+/// Splits speech into sentences so each one can be synthesized concurrently.
+fn split_sentences(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        current.push(c);
+        let boundary = matches!(c, '.' | '!' | '?' | '…' | ';') && chars.peek().is_none_or(|n| n.is_whitespace());
+        if boundary {
+            let s = current.trim();
+            if !s.is_empty() {
+                out.push(s.to_string());
+            }
+            current.clear();
+        }
+    }
+    let s = current.trim();
+    if !s.is_empty() {
+        out.push(s.to_string());
+    }
+    out
+}
+
+/// Allocates the next job id; a newer job cancels an older one still generating its first sentence.
+pub(crate) fn start_job(guard: &mut AppState, _kind: TurnKind) -> u64 {
+    guard.job_seq += 1;
+    guard.job_seq
+}
+
+pub(crate) fn finish_job(guard: &mut AppState, job: u64) {
+    if guard.active_job.is_some_and(|(id, _)| id == job) {
+        guard.active_job = None;
+    }
+}
+
+/// Reads the verified knowledge base the model answers from.
+pub fn load_knowledge_prompt(commercial: &CommercialConfig) -> String {
+    let docs: Vec<(&str, String)> = ["producto", "funcionalidades", "migracion_y_planes"]
+        .into_iter()
+        .filter_map(|name| match std::fs::read_to_string(format!("knowledge/{name}.md")) {
+            Ok(body) => Some((name, body)),
+            Err(e) => {
+                warn!(file = name, error = %e, "Knowledge file missing; the model will not know its content");
+                None
+            }
+        })
+        .collect();
+    let refs: Vec<(&str, &str)> = docs.iter().map(|(n, b)| (*n, b.as_str())).collect();
+    build_system_prompt(commercial, &refs)
+}
+
+/// Executes a turn with an already complete speech (operator previews and contingencies): validates the cue,
+/// broadcasts it to the avatar/dashboard/SSE, then streams the voice and visemes when a Deepgram key exists.
+pub(crate) async fn execute_turn(
+    state: &Arc<Mutex<AppState>>,
+    cue: DirectorCue,
+    is_question: bool,
+    explicit_expression: Option<String>,
+    job: Option<u64>,
+) -> BroadcastTurnPacket {
+    let (tx, rx) = mpsc::unbounded_channel();
+    for sentence in split_sentences(&cue.speech) {
+        let _ = tx.send(sentence);
+    }
+    drop(tx);
+    begin_turn(state, cue, is_question, explicit_expression, rx, job, false).await
+}
+
+/// Starts a turn whose speech arrives sentence by sentence on `sentences` (closed when the speech is complete).
+pub(crate) async fn begin_turn(
+    state: &Arc<Mutex<AppState>>,
+    cue: DirectorCue,
+    is_question: bool,
+    explicit_expression: Option<String>,
+    sentences: mpsc::UnboundedReceiver<String>,
+    job: Option<u64>,
+    useful: bool,
+) -> BroadcastTurnPacket {
+    if let Err(err) = cue.validate() {
+        warn!(error = %err, "DirectorCue validation failed");
+    }
+
+    let (flux_cfg, api_key, mode, pending_queue, mut stats, telemetry) = {
+        let now = Instant::now();
+        let mut guard = state.lock().await;
+        if is_question {
+            guard.stats.questions_answered += 1;
+            if matches!(
+                cue.sales_stage,
+                director_protocol::SalesStage::TrialInvitation | director_protocol::SalesStage::MigrationAdvisory
+            ) {
+                guard.stats.interested_leads += 1;
+            }
+        } else {
+            guard.stats.idle_segments_spoken += 1;
+        }
+        if cue.sales_stage == director_protocol::SalesStage::TrialInvitation {
+            guard.stats.commercial_mentions += 1;
+        }
+        guard.stats.decisions += 1;
+        let (mode_label, live_started, queued) = (guard.mode, guard.live_started_unix, guard.queue.len());
+        let telemetry = guard.agent.telemetry(now, mode_label, live_started, queued);
+        (
+            guard.flux_config.clone(),
+            guard.deepgram_api_key.clone(),
+            guard.mode,
+            guard.queue.snapshot(),
+            guard.stats.clone(),
+            telemetry,
+        )
+    };
+
+    let active_route = cue
+        .actions
+        .iter()
+        .find_map(|a| match a {
+            director_protocol::DemoAction::OpenDemoModule { module } => Some(module.tenant_path().to_string()),
+            _ => None,
+        })
+        .unwrap_or_else(|| "/dashboard".to_string());
+
+    let base_smile = match cue.emotion {
+        AvatarEmotion::Friendly | AvatarEmotion::Enthusiastic => 0.42,
+        AvatarEmotion::Understanding => 0.20,
+        _ => 0.12,
+    };
+
+    // With a Deepgram key the audio is streamed after the cue packet; otherwise a short synthetic envelope.
+    let streaming = api_key.is_some();
+    let viseme_frames = if streaming {
+        Vec::new()
+    } else {
+        let synth: Vec<i16> = (0..24_000).map(|i| ((i as f32 * 0.09).sin() * 11_000.0) as i16).collect();
+        SpeechVisemeAnalyzer::new(flux_cfg.sample_rate).analyze(&synth, base_smile)
+    };
+    let flux_cfg_for_stream = flux_cfg.clone();
+    let active_expression =
+        explicit_expression.or_else(|| Some(default_expression_for_emotion(cue.emotion).to_string()));
+
+    let packet = BroadcastTurnPacket {
+        mode,
+        voice_model: flux_cfg.model,
+        voice_speed: flux_cfg.speed,
+        voice_expressivity: flux_cfg.expressivity,
+        active_expression,
+        cue,
+        active_route,
+        viseme_frames,
+        audio_wav_base64: None,
+        pending_queue,
+        stats: std::mem::take(&mut stats),
+        turn_id: 0,
+        streaming,
+        agent: Some(telemetry),
+    };
+
+    // The cue goes out first (same broadcast channel, so SSE clients see it before any chunk of this turn).
+    let packet = {
+        let mut guard = state.lock().await;
+        guard.turn_seq += 1;
+        guard.audible_kind = if is_question { TurnKind::Reply } else { TurnKind::Monologue };
+        if let Some(job) = job {
+            guard.active_job = Some((job, guard.audible_kind));
+            guard.deciding = false;
+        }
+        guard.turn_audio = if streaming {
+            Some(TurnAudio {
+                turn_id: guard.turn_seq,
+                first_audio_at: None,
+                sentence_ends_ms: Vec::new(),
+                useful,
+            })
+        } else {
+            None
+        };
+        if !streaming {
+            // no audio stream will report the end of this turn
+            guard.speaking_until = Instant::now() + Duration::from_secs(2);
+            if let Some(job) = job {
+                finish_job(&mut guard, job);
+            }
+        }
+        let mut packet = packet;
+        packet.turn_id = guard.turn_seq;
+        guard.last_packet = Some(packet.clone());
+        if let Ok(serialized) = serde_json::to_string(&packet) {
+            let _ = guard.event_tx.send(serialized);
+        }
+        packet
+    };
+
+    if let Some(key) = api_key {
+        tokio::spawn(stream_turn_audio(
+            Arc::clone(state),
+            packet.turn_id,
+            flux_cfg_for_stream,
+            key,
+            sentences,
+            base_smile,
+            job,
+        ));
+    } else {
+        // Silent fallback (no TTS key): the packet alone is enough for the stage to animate an expression.
+        let mut guard = state.lock().await;
+        if guard.turn_seq == packet.turn_id {
+            if let Some(job) = job {
+                finish_job(&mut guard, job);
+            }
+            if let Some(tx) = &guard.agent_tx {
+                let _ = tx.send(AgentEvent::TurnFinished);
+            }
+        }
+    }
+
+    packet
+}
+
+/// Streams one Deepgram Flux REST synthesis: forwards PCM bytes as curl receives them.
+async fn fetch_flux_pcm_stream(
+    cfg: DeepgramFluxConfig,
+    api_key: String,
+    text: String,
+    tx: mpsc::UnboundedSender<Result<Vec<u8>, String>>,
+) {
+    let payload = serde_json::json!({ "text": llm::for_voice(&text) }).to_string();
+    let headers = [format!("Authorization: Token {api_key}"), "Content-Type: application/json".to_string()];
+    let mut child = match llm::spawn_curl_post(&cfg.rest_url(), &headers, &payload, false).await {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = tx.send(Err(format!("Deepgram Flux: {e}")));
+            return;
+        }
+    };
+    let Some(mut stdout) = child.stdout.take() else {
+        return;
+    };
+    let mut buf = vec![0_u8; 8192];
+    loop {
+        match stdout.read(&mut buf).await {
+            Ok(0) => break,
+            Ok(n) => {
+                if tx.send(Ok(buf[..n].to_vec())).is_err() {
+                    return; // turn superseded: dropping `child` kills curl
+                }
+            }
+            Err(e) => {
+                let _ = tx.send(Err(format!("Deepgram Flux read error: {e}")));
+                return;
+            }
+        }
+    }
+    match child.wait_with_output().await {
+        Ok(out) if !out.status.success() => {
+            let _ = tx.send(Err(format!(
+                "Deepgram Flux HTTP error: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+        Err(e) => {
+            let _ = tx.send(Err(format!("curl wait failed: {e}")));
+        }
+        _ => {}
+    }
+}
+
+/// Silence after a sentence, like a person taking a breath: longer after a question or a trailing "...".
+fn pause_after(sentence: &str) -> Duration {
+    let s = sentence.trim_end();
+    let ms = if s.ends_with("...") || s.ends_with('…') {
+        650
+    } else if s.ends_with('?') {
+        500
+    } else if s.ends_with(['.', '!']) {
+        320
+    } else {
+        140 // a clause cut at a comma: keep the flow
+    };
+    Duration::from_millis(ms)
+}
+
+/// Emit roughly every 250 ms of received audio.
+const STREAM_CHUNK_MS: usize = 250;
+/// Frames need this much audio after them: lip lead (2 frames) + closure detection span (10 frames) + margin.
+const STREAM_LOOKAHEAD_FRAMES: usize = 14;
+/// Audio before the emitted span that is re-analysed so loudness normalisation and smoothing settle.
+const STREAM_CONTEXT_FRAMES: usize = 90;
+
+/// Analyses `pcm` with trailing context and returns sentence frames `[from, to)` shifted to turn time.
+#[allow(clippy::too_many_arguments)] // audio hot path: explicit scalars avoid a per-chunk struct allocation
+fn analyze_span(
+    analyzer: &SpeechVisemeAnalyzer,
+    pcm: &[i16],
+    hop: usize,
+    from: usize,
+    to: usize,
+    turn_offset_samples: usize,
+    sample_rate: usize,
+    base_smile: f32,
+) -> Vec<ArkitFrame> {
+    if to <= from {
+        return Vec::new();
+    }
+    let ctx = from.saturating_sub(STREAM_CONTEXT_FRAMES);
+    let frames = analyzer.analyze(&pcm[(ctx * hop).min(pcm.len())..], base_smile);
+    frames
+        .into_iter()
+        .enumerate()
+        .filter_map(|(j, mut f)| {
+            let idx = ctx + j;
+            if idx < from || idx >= to {
+                return None;
+            }
+            f.t_ms = ((turn_offset_samples + idx * hop) as u64 * 1000 / sample_rate as u64) as u32;
+            Some(f)
+        })
+        .collect()
+}
+
+async fn broadcast_if_current(state: &Arc<Mutex<AppState>>, turn_id: u64, event: &AudioChunkEvent) -> bool {
+    let guard = state.lock().await;
+    if guard.turn_seq != turn_id {
+        return false;
+    }
+    if let Ok(serialized) = serde_json::to_string(event) {
+        let _ = guard.event_tx.send(serialized);
+    }
+    true
+}
+
+/// Synthesizes every sentence concurrently and streams them in order as `audio_chunk` SSE events,
+/// so playback starts as soon as Deepgram returns the first few hundred milliseconds.
+async fn stream_turn_audio(
+    state: Arc<Mutex<AppState>>,
+    turn_id: u64,
+    cfg: DeepgramFluxConfig,
+    api_key: String,
+    mut sentences: mpsc::UnboundedReceiver<String>,
+    base_smile: f32,
+    job: Option<u64>,
+) {
+    let started = Instant::now();
+    let mut first_audio_at: Option<Instant> = None;
+    // Every sentence starts synthesizing as soon as it arrives; audio is emitted strictly in order.
+    let (pending_tx, mut pending) = mpsc::unbounded_channel();
+    {
+        let (cfg, api_key) = (cfg.clone(), api_key.clone());
+        tokio::spawn(async move {
+            while let Some(sentence) = sentences.recv().await {
+                let (tx, rx) = mpsc::unbounded_channel();
+                tokio::spawn(fetch_flux_pcm_stream(cfg.clone(), api_key.clone(), sentence.clone(), tx));
+                if pending_tx.send((sentence, rx)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    let sample_rate = cfg.sample_rate.max(8_000) as usize;
+    let hop = (sample_rate / 60).max(1);
+    let chunk_samples = sample_rate * STREAM_CHUNK_MS / 1000;
+    let analyzer = SpeechVisemeAnalyzer::new(cfg.sample_rate);
+    let mut sentence_count = 0_usize;
+    let mut turn_offset = 0_usize;
+    let mut seq = 0_u32;
+    let mut first_audio_logged = false;
+    let mut subtitle = String::new();
+
+    while let Some((sentence, mut rx)) = pending.recv().await {
+        let index = sentence_count;
+        sentence_count += 1;
+        if !subtitle.is_empty() {
+            subtitle.push(' ');
+        }
+        subtitle.push_str(&sentence);
+        let mut sentence_subtitle = Some(subtitle.clone());
+        let mut pcm: Vec<i16> = Vec::new();
+        let mut odd_byte: Option<u8> = None;
+        let mut sent_samples = 0_usize;
+        let mut sent_frames = 0_usize;
+        loop {
+            let done = match rx.recv().await {
+                Some(Ok(bytes)) => {
+                    let mut it = bytes.into_iter();
+                    if let Some(lo) = odd_byte.take() {
+                        if let Some(hi) = it.next() {
+                            pcm.push(i16::from_le_bytes([lo, hi]));
+                        } else {
+                            odd_byte = Some(lo);
+                        }
+                    }
+                    let rest: Vec<u8> = it.collect();
+                    let mut pairs = rest.chunks_exact(2);
+                    pcm.extend(pairs.by_ref().map(|b| i16::from_le_bytes([b[0], b[1]])));
+                    if let [b] = pairs.remainder() {
+                        odd_byte = Some(*b);
+                    }
+                    false
+                }
+                Some(Err(err)) => {
+                    warn!(error = %err, sentence = index, "Deepgram Flux sentence failed; skipping it");
+                    true
+                }
+                None => true,
+            };
+            if done && !pcm.is_empty() {
+                // a real breath after the sentence; the analyzer closes the mouth over it
+                let pause = pause_after(&sentence).as_millis() as usize * sample_rate / 1000;
+                pcm.extend(std::iter::repeat_n(0_i16, pause));
+            }
+
+            if !done && pcm.len() - sent_samples < chunk_samples {
+                continue;
+            }
+            let frames_to = if done {
+                pcm.len().div_ceil(hop)
+            } else {
+                (pcm.len() / hop).saturating_sub(STREAM_LOOKAHEAD_FRAMES)
+            };
+            let frames = analyze_span(&analyzer, &pcm, hop, sent_frames, frames_to, turn_offset, sample_rate, base_smile);
+            let bytes: Vec<u8> = pcm[sent_samples..].iter().flat_map(|s| s.to_le_bytes()).collect();
+            let event = AudioChunkEvent {
+                kind: "audio_chunk",
+                turn_id,
+                seq,
+                sample_rate: cfg.sample_rate,
+                pcm_base64: encode_base64(&bytes),
+                frames,
+                r#final: false,
+                subtitle: sentence_subtitle.take(),
+            };
+            if !broadcast_if_current(&state, turn_id, &event).await {
+                return; // superseded by a newer turn; dropping receivers cancels the remaining syntheses
+            }
+            if !first_audio_logged && !bytes.is_empty() {
+                first_audio_logged = true;
+                first_audio_at = Some(Instant::now());
+                let mut guard = state.lock().await;
+                if let Some(audio) = guard.turn_audio.as_mut().filter(|audio| audio.turn_id == turn_id) {
+                    audio.first_audio_at = first_audio_at;
+                }
+                info!(turn_id, first_audio_ms = started.elapsed().as_millis() as u64, "First Valentina audio chunk streamed");
+            }
+            seq += 1;
+            sent_samples = pcm.len();
+            sent_frames = sent_frames.max(frames_to);
+            if done {
+                break;
+            }
+        }
+        turn_offset += pcm.len();
+        // remember where this sentence ends so an important question can cut the monologue at a boundary
+        let end_ms = (turn_offset * 1000 / sample_rate) as u64;
+        {
+            let mut guard = state.lock().await;
+            if let Some(audio) = guard.turn_audio.as_mut().filter(|audio| audio.turn_id == turn_id) {
+                audio.sentence_ends_ms.push(end_ms);
+            }
+        }
+    }
+
+    let end = AudioChunkEvent {
+        kind: "audio_chunk",
+        turn_id,
+        seq,
+        sample_rate: cfg.sample_rate,
+        pcm_base64: String::new(),
+        frames: Vec::new(),
+        r#final: true,
+        subtitle: None,
+    };
+    if !broadcast_if_current(&state, turn_id, &end).await {
+        return;
+    }
+    {
+        let mut guard = state.lock().await;
+        if guard.turn_seq == turn_id {
+            // late joiners (/api/state, new SSE clients) see the whole answer
+            if let Some(pkt) = guard.last_packet.as_mut() {
+                pkt.cue.speech = subtitle.clone();
+            }
+            let audio = Duration::from_millis((turn_offset * 1000 / sample_rate) as u64);
+            guard.speaking_until = first_audio_at.map_or_else(Instant::now, |t| t + CLIENT_PREROLL + audio);
+        }
+        if let Some(job) = job {
+            finish_job(&mut guard, job);
+        }
+        if let Some(tx) = &guard.agent_tx {
+            let _ = tx.send(AgentEvent::TurnFinished);
+        }
+    }
+    info!(
+        turn_id,
+        sentences = sentence_count,
+        audio_ms = (turn_offset * 1000 / sample_rate) as u64,
+        total_ms = started.elapsed().as_millis() as u64,
+        model = %cfg.model,
+        "Deepgram Flux Valentina turn streamed with 60fps ARKit visemes"
+    );
+}
+
+/// Audio the browser buffers before playing a streamed turn (`STREAM_PREROLL_S` in web/js/avatar-stage.js).
+const CLIENT_PREROLL: Duration = Duration::from_millis(300);
+
+#[derive(Debug, Deserialize)]
+struct IncomingCommentRequest {
+    username: String,
+    text: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ModeChangeRequest {
+    mode: OperatingMode,
+}
+
+#[derive(Debug, Deserialize)]
+struct ExpressionChangeRequest {
+    expression: String,
+    intensity: Option<f32>,
+    speak_preview: Option<bool>,
+}
+
+/// Streams real-time `BroadcastTurnPacket` and agent telemetry JSON frames over Server-Sent Events (`GET /api/events`).
+async fn stream_sse_events(mut stream: TcpStream, state: Arc<Mutex<AppState>>) {
+    let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nAccess-Control-Allow-Origin: *\r\n\r\n";
+    if stream.write_all(header.as_bytes()).await.is_err() {
+        return;
+    }
+
+    let (initial_json, mut rx) = {
+        let mut guard = state.lock().await;
+        let mut payload = guard.last_packet.as_ref().and_then(|p| serde_json::to_string(p).ok());
+        if payload.is_none() {
+            let (mode_hint, live_started, queued) = (guard.mode, guard.live_started_unix, guard.queue.len());
+            let telemetry = guard.agent.telemetry(Instant::now(), mode_hint, live_started, queued);
+            payload = serde_json::to_string(&serde_json::json!({ "kind": "agent", "agent": telemetry })).ok();
+        }
+        let rx = guard.event_tx.subscribe();
+        (payload, rx)
+    };
+
+    if let Some(payload) = initial_json {
+        let frame = format!("data: {payload}\n\n");
+        if stream.write_all(frame.as_bytes()).await.is_err() {
+            return;
+        }
+    }
+
+    let mut keepalive = tokio::time::interval(Duration::from_secs(15));
+    loop {
+        tokio::select! {
+            _ = keepalive.tick() => {
+                if stream.write_all(b": keepalive\n\n").await.is_err() {
+                    break;
+                }
+            }
+            msg = rx.recv() => {
+                match msg {
+                    Ok(payload) => {
+                        let frame = format!("data: {payload}\n\n");
+                        if stream.write_all(frame.as_bytes()).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }
+    }
+}
+
+/// HTTP server serving the 3D Avatar Studio, frameless OBS `/stage`, static ES modules/GLB, SSE `/api/events`,
+/// the control APIs and the agent telemetry.
+async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) {
+    let mut reader = BufReader::new(&mut stream);
+    let mut request_line = String::new();
+    if reader.read_line(&mut request_line).await.is_err() || request_line.is_empty() {
+        return;
+    }
+
+    let parts: Vec<&str> = request_line.split_whitespace().collect();
+    if parts.len() < 2 {
+        return;
+    }
+    let method = parts[0];
+    let raw_target = parts[1];
+    let clean_path = raw_target.split('?').next().unwrap_or(raw_target);
+
+    let mut content_length = 0_usize;
+    loop {
+        let mut header_line = String::new();
+        if reader.read_line(&mut header_line).await.is_err() || header_line.trim().is_empty() {
+            break;
+        }
+        if let Some((k, v)) = header_line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                content_length = v.trim().parse::<usize>().unwrap_or(0);
+            }
+        }
+    }
+
+    let mut body_bytes = vec![0_u8; content_length];
+    if content_length > 0 && reader.read_exact(&mut body_bytes).await.is_err() {
+        return;
+    }
+
+    if method == "OPTIONS" {
+        let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n\r\n";
+        let _ = stream.write_all(resp.as_bytes()).await;
+        return;
+    }
+
+    if method == "GET" && clean_path == "/api/events" {
+        drop(reader);
+        stream_sse_events(stream, state).await;
+        return;
+    }
+
+    match (method, clean_path) {
+        ("GET", "/") | ("GET", "/index.html") => match tokio::fs::read("web/index.html").await {
+            Ok(bytes) => write_response(&mut stream, "200 OK", "text/html; charset=utf-8", &bytes).await,
+            Err(_) => write_response(&mut stream, "404 Not Found", "text/plain", b"web/index.html not found").await,
+        },
+        ("GET", "/stage") | ("GET", "/stage.html") => match tokio::fs::read("web/stage.html").await {
+            Ok(bytes) => write_response(&mut stream, "200 OK", "text/html; charset=utf-8", &bytes).await,
+            Err(_) => write_response(&mut stream, "404 Not Found", "text/plain", b"web/stage.html not found").await,
+        },
+        ("GET", _) if resolve_safe_web_path(clean_path).is_some() => {
+            let file_path = resolve_safe_web_path(clean_path).unwrap();
+            match tokio::fs::read(&file_path).await {
+                Ok(bytes) => {
+                    let mime = mime_type_for_path(&file_path);
+                    write_response(&mut stream, "200 OK", mime, &bytes).await;
+                }
+                Err(_) => write_response(&mut stream, "404 Not Found", "text/plain", b"Asset not found").await,
+            }
+        }
+        ("GET", "/api/state") => {
+            let mut guard = state.lock().await;
+            let now = Instant::now();
+            let (mode_hint, live_started, queued) = (guard.mode, guard.live_started_unix, guard.queue.len());
+            let mut telemetry = guard.agent.telemetry(now, mode_hint, live_started, queued);
+            let body = if let Some(ref pkt) = guard.last_packet {
+                let mut packet = pkt.clone();
+                packet.mode = guard.mode;
+                packet.stats = guard.stats.clone();
+                packet.pending_queue = guard.queue.snapshot();
+                packet.agent = Some(telemetry);
+                serde_json::to_vec(&packet).unwrap_or_default()
+            } else {
+                telemetry.mode = guard.mode.label_es().to_string();
+                serde_json::to_vec(&serde_json::json!({
+                    "mode": guard.mode,
+                    "voice_model": guard.flux_config.model,
+                    "voice_speed": guard.flux_config.speed,
+                    "voice_expressivity": guard.flux_config.expressivity,
+                    "pending_queue": guard.queue.snapshot(),
+                    "stats": guard.stats,
+                    "agent": telemetry,
+                }))
+                .unwrap_or_default()
+            };
+            write_response(&mut stream, "200 OK", "application/json", &body).await;
+        }
+        ("GET", "/api/memory") => {
+            let guard = state.lock().await;
+            let body = serde_json::to_vec(&guard.agent.memory_summary()).unwrap_or_default();
+            write_response(&mut stream, "200 OK", "application/json", &body).await;
+        }
+        ("POST", "/api/expression") => {
+            let Ok(req) = serde_json::from_slice::<ExpressionChangeRequest>(&body_bytes) else {
+                write_response(&mut stream, "400 Bad Request", "application/json", b"{\"error\":\"invalid JSON\"}").await;
+                return;
+            };
+            let Some((emotion, gesture, gaze, preview_text)) = map_expression_preset(&req.expression) else {
+                write_response(&mut stream, "400 Bad Request", "application/json", b"{\"error\":\"unknown expression preset\"}").await;
+                return;
+            };
+            let intensity = req.intensity.unwrap_or(0.85).clamp(0.0, 1.0);
+            let speak_preview = req.speak_preview.unwrap_or(false);
+            let expr_key = req.expression.trim().to_ascii_lowercase();
+
+            if speak_preview {
+                let mut cue = {
+                    let guard = state.lock().await;
+                    guard.last_packet.as_ref().map(|p| p.cue.clone()).unwrap_or_else(|| DirectorCue {
+                        viewer: None,
+                        intent: "expression_preview".into(),
+                        speech: preview_text.to_string(),
+                        emotion,
+                        emotion_intensity: intensity,
+                        gesture,
+                        gaze,
+                        scene: BroadcastScene::Presenter,
+                        actions: vec![],
+                        sales_stage: SalesStage::Discovery,
+                    })
+                };
+                cue.speech = preview_text.to_string();
+                cue.emotion = emotion;
+                cue.emotion_intensity = intensity;
+                cue.gesture = gesture;
+                cue.gaze = gaze;
+
+                let pkt = execute_turn(&state, cue, false, Some(expr_key), None).await;
+                let out = serde_json::to_vec(&pkt).unwrap_or_default();
+                write_response(&mut stream, "200 OK", "application/json", &out).await;
+            } else {
+                let updated = {
+                    let mut guard = state.lock().await;
+                    let mut pkt = guard.last_packet.clone().unwrap_or_else(|| BroadcastTurnPacket {
+                        mode: guard.mode,
+                        voice_model: guard.flux_config.model.clone(),
+                        voice_speed: guard.flux_config.speed,
+                        voice_expressivity: guard.flux_config.expressivity,
+                        active_expression: Some(expr_key.clone()),
+                        cue: DirectorCue {
+                            viewer: None,
+                            intent: "expression_update".into(),
+                            speech: preview_text.to_string(),
+                            emotion,
+                            emotion_intensity: intensity,
+                            gesture,
+                            gaze,
+                            scene: BroadcastScene::Presenter,
+                            actions: vec![],
+                            sales_stage: SalesStage::Discovery,
+                        },
+                        active_route: "/dashboard".to_string(),
+                        viseme_frames: vec![],
+                        audio_wav_base64: None,
+                        pending_queue: guard.queue.snapshot(),
+                        stats: guard.stats.clone(),
+                        turn_id: 0,
+                        streaming: false,
+                        agent: None,
+                    });
+                    pkt.active_expression = Some(expr_key);
+                    pkt.cue.emotion = emotion;
+                    pkt.cue.emotion_intensity = intensity;
+                    pkt.cue.gesture = gesture;
+                    pkt.cue.gaze = gaze;
+                    pkt.audio_wav_base64 = None;
+                    pkt.viseme_frames.clear();
+                    pkt.streaming = false;
+                    guard.agent.set_expression(&pkt.active_expression);
+                    guard.last_packet = Some(pkt.clone());
+                    if let Ok(serialized) = serde_json::to_string(&pkt) {
+                        let _ = guard.event_tx.send(serialized);
+                    }
+                    pkt
+                };
+                let out = serde_json::to_vec(&updated).unwrap_or_default();
+                write_response(&mut stream, "200 OK", "application/json", &out).await;
+            }
+        }
+        ("POST", "/api/comment") => {
+            if let Ok(req) = serde_json::from_slice::<IncomingCommentRequest>(&body_bytes) {
+                let now_unix = unix_now();
+                let (accepted, queued) = {
+                    let mut guard = state.lock().await;
+                    let comment_id = format!("c-{}", guard.agent.comments_seen() + 1);
+                    let accepted = guard.queue.push_comment(LiveComment {
+                        id: comment_id,
+                        username: req.username.clone(),
+                        text: req.text.clone(),
+                        timestamp_ms: now_unix * 1000,
+                    });
+                    if accepted {
+                        guard.agent.observe_comment(now_unix, &req.username, &req.text);
+                        guard.notify_agent(AgentEvent::CommentArrived);
+                    }
+                    (accepted, guard.queue.len())
+                };
+                if !accepted {
+                    let err_body = serde_json::to_vec(&serde_json::json!({
+                        "accepted": false,
+                        "reason": "Blocked by prompt-injection / moderation filter or queue capacity"
+                    }))
+                    .unwrap_or_default();
+                    write_response(&mut stream, "400 Bad Request", "application/json", &err_body).await;
+                    return;
+                }
+                // The turn streams over SSE; the request returns at once and the agent decides what to do with it.
+                let out = serde_json::to_vec(&serde_json::json!({
+                    "accepted": true,
+                    "queued": queued,
+                }))
+                .unwrap_or_default();
+                write_response(&mut stream, "200 OK", "application/json", &out).await;
+            } else {
+                write_response(&mut stream, "400 Bad Request", "application/json", b"{\"error\":\"invalid JSON\"}").await;
+            }
+        }
+        ("POST", "/api/next-turn") => {
+            // operator nudge: the agent decides right now what Valentina should do
+            let accepted = {
+                let guard = state.lock().await;
+                if guard.mode == OperatingMode::Paused {
+                    false
+                } else {
+                    guard.notify_agent(AgentEvent::OperatorNext);
+                    true
+                }
+            };
+            let body = serde_json::to_vec(&serde_json::json!({ "accepted": accepted })).unwrap_or_default();
+            let status = if accepted { "200 OK" } else { "409 Conflict" };
+            write_response(&mut stream, status, "application/json", &body).await;
+        }
+        ("POST", "/api/agent/cancel") => {
+            let guard = state.lock().await;
+            guard.notify_agent(AgentEvent::OperatorCancel);
+            drop(guard);
+            write_response(&mut stream, "200 OK", "application/json", b"{\"accepted\":true}").await;
+        }
+        ("POST", "/api/mode") => {
+            if let Ok(req) = serde_json::from_slice::<ModeChangeRequest>(&body_bytes) {
+                let updated = {
+                    let mut guard = state.lock().await;
+                    guard.mode = req.mode;
+                    guard.notify_agent(AgentEvent::ModeChanged);
+                    if let Some(ref mut pkt) = guard.last_packet {
+                        pkt.mode = req.mode;
+                        pkt.audio_wav_base64 = None;
+                        pkt.viseme_frames.clear();
+                        if let Ok(serialized) = serde_json::to_string(pkt) {
+                            let _ = guard.event_tx.send(serialized);
+                        }
+                    }
+                    serde_json::json!({ "mode": guard.mode })
+                };
+                let out = serde_json::to_vec(&updated).unwrap_or_default();
+                write_response(&mut stream, "200 OK", "application/json", &out).await;
+            } else {
+                write_response(&mut stream, "400 Bad Request", "application/json", b"{\"error\":\"invalid mode\"}").await;
+            }
+        }
+        _ => {
+            write_response(&mut stream, "404 Not Found", "application/json", b"{\"error\":\"not found\"}").await;
+        }
+    }
+}
+
+async fn write_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
+    let header = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    if let Err(e) = stream.write_all(header.as_bytes()).await {
+        error!(error = %e, "Failed writing HTTP header");
+        return;
+    }
+    let _ = stream.write_all(body).await;
+}
+
+/// Boots the orchestrator: configuration, LLM, knowledge, cognitive runtime, HTTP/SSE server.
+pub async fn run() {
+    tracing_subscriber::fmt().with_env_filter("info").init();
+
+    load_dotenv(Path::new(".env"));
+
+    let mut flux_config = DeepgramFluxConfig::default();
+    if let Ok(model) = env::var("DEEPGRAM_VOICE_MODEL") {
+        if !model.trim().is_empty() {
+            flux_config.model = model;
+        }
+    }
+    if let Ok(speed_str) = env::var("DEEPGRAM_VOICE_SPEED") {
+        if let Ok(speed) = speed_str.trim().parse::<f32>() {
+            flux_config.speed = speed;
+        }
+    }
+    if let Ok(exp_str) = env::var("DEEPGRAM_VOICE_EXPRESSIVITY") {
+        if let Ok(exp) = exp_str.trim().parse::<i8>() {
+            flux_config.expressivity = exp;
+        }
+    }
+    flux_config = flux_config.sanitized();
+    let deepgram_api_key = env::var("DEEPGRAM_API_KEY").ok().filter(|k| !k.is_empty());
+
+    let commercial = CommercialConfig::from_env();
+    let scheduler_config = SchedulerConfig::from_env();
+    let llm_backend = LlmBackend::from_env();
+    let llm_system = Arc::new(load_knowledge_prompt(&commercial));
+    match &llm_backend {
+        Some(b) => {
+            let profile = b.profile();
+            info!(
+                llm = %profile.label,
+                reasoning = profile.supports_reasoning,
+                context = profile.max_context_tokens,
+                first_sentence_timeout_ms = profile.first_sentence_timeout.as_millis() as u64,
+                system_prompt_chars = llm_system.len(),
+                "Autonomous decision brain enabled"
+            );
+        }
+        None => info!("LLM_PROVIDER=rules: deterministic contingency answers only"),
+    }
+    if let Some(backend) = llm_backend.clone() {
+        let system = Arc::clone(&llm_system);
+        tokio::spawn(async move {
+            let t = Instant::now();
+            match llm::warm_up(&backend, &system).await {
+                Ok(()) => info!(llm = %backend.label(), ms = t.elapsed().as_millis() as u64, "LLM ready (model and prompt cache warm)"),
+                Err(e) => warn!(llm = %backend.label(), error = %e, "LLM warm-up failed; contingencies will cover the show"),
+            }
+        });
+    }
+
+    let memory_path = env::var("VALENTINA_MEMORY_PATH").unwrap_or_else(|_| ".valentina/memory.json".to_string());
+    let agent_runtime = AgentRuntime::new(
+        llm_backend.as_ref().map(LlmBackend::label),
+        commercial,
+        scheduler_config,
+        Some(PathBuf::from(memory_path)),
+    );
+    if let Some(warning) = agent_runtime.memory_warning() {
+        warn!(warning = %warning, "Memory snapshot could not be fully restored");
+    }
+
+    let (event_tx, _) = broadcast::channel(2048);
+    let (agent_tx, agent_rx) = mpsc::unbounded_channel();
+    let now = Instant::now();
+    let state = Arc::new(Mutex::new(AppState {
+        mode: OperatingMode::Automatic,
+        flux_config: flux_config.clone(),
+        deepgram_api_key,
+        queue: LiveEventQueue::new(200),
+        responder: ConsultativeResponder::new(),
+        last_packet: None,
+        stats: BroadcastStats::default(),
+        event_tx,
+        turn_seq: 0,
+        llm: llm_backend,
+        llm_system,
+        job_seq: 0,
+        active_job: None,
+        deciding: false,
+        deciding_kind: None,
+        speaking_until: now,
+        audible_kind: TurnKind::Monologue,
+        agent: agent_runtime,
+        agent_tx: Some(agent_tx),
+        turn_audio: None,
+        live_started_unix: unix_now(),
+        started_at: now,
+    }));
+
+    info!(
+        voice_model = %flux_config.model,
+        speed = flux_config.speed,
+        expressivity = flux_config.expressivity,
+        "Valentina voice configured"
+    );
+    if env::args().any(|a| a == "--once") {
+        return;
+    }
+
+    tokio::spawn(agent::run_agent_loop(Arc::clone(&state), agent_rx));
+
+    let bind_addr = env::var("ORCHESTRATOR_BIND").unwrap_or_else(|_| "127.0.0.1:7878".to_string());
+    let listener = TcpListener::bind(&bind_addr).await.expect("failed to bind orchestrator HTTP port");
+    info!(address = %bind_addr, "Valentina AI Presenter Studio & Control Center listening");
+
+    loop {
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                let st = Arc::clone(&state);
+                tokio::spawn(async move {
+                    handle_http_client(stream, st).await;
+                });
+            }
+            Err(e) => error!(error = %e, "TCP accept error"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pauses_longer_after_questions_and_ellipses() {
+        assert!(pause_after("¿Y tú?") > pause_after("Listo."));
+        assert!(pause_after("Bueno...") > pause_after("¿Y tú?"));
+        assert!(pause_after("mira,") < pause_after("Listo."));
+    }
+
+    #[test]
+    fn spells_todays_date_in_spanish() {
+        let today = peru_today();
+        assert!(today.contains(" de 20"), "{today}");
+        assert!(
+            ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+                .iter()
+                .any(|d| today.starts_with(d)),
+            "{today}"
+        );
+    }
+
+    #[test]
+    fn splits_speech_into_sentences_for_parallel_synthesis() {
+        assert_eq!(
+            split_sentences("Hola Carlos. ¿Cuántos usuarios? Son 99 soles al mes; sin límite"),
+            vec!["Hola Carlos.", "¿Cuántos usuarios?", "Son 99 soles al mes;", "sin límite"]
+        );
+        assert_eq!(split_sentences("Versión 4.5 lista."), vec!["Versión 4.5 lista."]);
+        assert!(split_sentences("   ").is_empty());
+    }
+
+    #[test]
+    fn maps_all_six_spanish_expression_presets() {
+        for key in ["alegre", "pensativa", "sorprendida", "confiada", "preocupada", "carismatica"] {
+            assert!(map_expression_preset(key).is_some(), "missing preset {key}");
+        }
+        assert!(map_expression_preset("invalid").is_none());
+    }
+
+    #[test]
+    fn sanitizes_static_web_paths_against_traversal() {
+        assert_eq!(
+            resolve_safe_web_path("/assets/valentina_avatar.glb?v=1"),
+            Some(PathBuf::from("web/assets/valentina_avatar.glb"))
+        );
+        assert_eq!(
+            resolve_safe_web_path("/vendor/three/build/three.module.js"),
+            Some(PathBuf::from("web/vendor/three/build/three.module.js"))
+        );
+        assert!(resolve_safe_web_path("/assets/../../.env").is_none());
+        assert!(resolve_safe_web_path("/.env").is_none());
+        assert!(resolve_safe_web_path("/crates/orchestrator/src/main.rs").is_none());
+    }
+
+    #[test]
+    fn encodes_base64_without_external_crates() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(b"foob"), "Zm9vYg==");
+        assert_eq!(encode_base64(b"fooba"), "Zm9vYmE=");
+        assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn reports_the_next_sentence_boundary_for_graceful_interruption() {
+        let now = Instant::now();
+        let state = AppState {
+            mode: OperatingMode::Automatic,
+            flux_config: DeepgramFluxConfig::default(),
+            deepgram_api_key: None,
+            queue: LiveEventQueue::new(8),
+            responder: ConsultativeResponder::new(),
+            last_packet: None,
+            stats: BroadcastStats::default(),
+            event_tx: broadcast::channel(8).0,
+            turn_seq: 1,
+            llm: None,
+            llm_system: Arc::new(String::new()),
+            job_seq: 0,
+            active_job: None,
+            deciding: false,
+            deciding_kind: None,
+            speaking_until: now,
+            audible_kind: TurnKind::Monologue,
+            agent: AgentRuntime::in_memory_for_tests(),
+            agent_tx: None,
+            turn_audio: Some(TurnAudio {
+                turn_id: 1,
+                first_audio_at: Some(now),
+                sentence_ends_ms: vec![400, 1_200, 2_400],
+                useful: true,
+            }),
+            live_started_unix: unix_now(),
+            started_at: now,
+        };
+        assert_eq!(
+            state.next_sentence_boundary(now + Duration::from_millis(100)),
+            Some(now + Duration::from_millis(400))
+        );
+        assert_eq!(
+            state.next_sentence_boundary(now + Duration::from_millis(1_300)),
+            Some(now + Duration::from_millis(2_400))
+        );
+        assert_eq!(state.next_sentence_boundary(now + Duration::from_millis(5_000)), None);
+    }
+}

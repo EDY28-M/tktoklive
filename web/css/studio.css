@@ -593,3 +593,133 @@ input:focus-visible {
   border: none;
   background: #FFFFFF;
 }
+
+
+/* --- Agent intelligence panel ------------------------------------------------- */
+.agent-panel .panel-head {
+  gap: 0.6rem;
+}
+
+.agent-badge {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.18rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #c9d3e4;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.agent-badge.is-ok {
+  color: #7ef0b2;
+  border-color: rgba(126, 240, 178, 0.45);
+  background: rgba(126, 240, 178, 0.12);
+}
+
+.agent-badge.is-warn {
+  color: #ffd479;
+  border-color: rgba(255, 212, 121, 0.45);
+  background: rgba(255, 212, 121, 0.12);
+}
+
+.agent-badge.is-bad {
+  color: #ff8f9b;
+  border-color: rgba(255, 143, 155, 0.45);
+  background: rgba(255, 143, 155, 0.12);
+}
+
+.agent-badge.is-muted {
+  color: #8f9bb0;
+}
+
+.agent-topline {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+
+.agent-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.45rem 0.55rem;
+  border-radius: 0.55rem;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.agent-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem 0.75rem;
+}
+
+.agent-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.25rem 0;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.06);
+  font-size: 0.74rem;
+}
+
+.agent-row:last-child {
+  border-bottom: none;
+}
+
+.agent-label {
+  color: #8f9bb0;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 0.62rem;
+  white-space: nowrap;
+}
+
+.agent-value {
+  color: #e7edf7;
+  text-align: right;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-value.is-ok {
+  color: #7ef0b2;
+}
+
+.agent-value.is-warn {
+  color: #ffd479;
+}
+
+.agent-value.is-bad {
+  color: #ff8f9b;
+}
+
+.agent-value.is-muted {
+  color: #8f9bb0;
+}
+
+.btn-danger {
+  border-color: rgba(255, 143, 155, 0.4);
+  color: #ff8f9b;
+}
+
+.btn-danger:hover {
+  background: rgba(255, 143, 155, 0.12);
+}
+
+.chat-status {
+  margin: 0.35rem 0 0.5rem;
+  font-size: 0.72rem;
+  color: #8f9bb0;
+}
+
+@media (max-width: 1180px) {
+  .agent-grid {
+    grid-template-columns: 1fr;
+  }
+}

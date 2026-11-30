@@ -4,6 +4,7 @@ members = [
     "crates/director-protocol",
     "crates/viseme-engine",
     "crates/commercial-brain",
+    "crates/cognitive-core",
     "crates/orchestrator",
 ]
 

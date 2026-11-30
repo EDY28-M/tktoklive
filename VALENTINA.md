@@ -1,8 +1,12 @@
-# Valentina — AI Live Presenter
+# Valentina — Autonomous AI Live Presenter
 
-Valentina is an AI host for TikTok LIVE and web broadcasts. She runs the show on her own, reads and answers chat comments, explains the billing system (Facturador PRO 4) through real-life cases, and invites viewers to the current offer. Her voice and lip-sync stream in real time to a 3D avatar.
+Valentina hosts live broadcasts (TikTok LIVE / web) on her own. She reads the chat, decides what to do next, talks
+about technology, entrepreneurship and everyday life, explains the billing system (Facturador PRO 4) through real use
+cases, and invites viewers to try it when it actually makes sense. Her voice and lip-sync stream in real time to a 3D
+avatar.
 
-This document describes the current state of everything that makes up Valentina: brain, show logic, voice, avatar, configuration, and known limits.
+Since the cognitive-autonomy refactor she no longer follows a script: the language model emits a **validated decision**
+every turn and the orchestrator only executes the technical side (voice, visemes, demo screen, OBS, dashboard).
 
 ## Quick start
 
@@ -17,200 +21,448 @@ This document describes the current state of everything that makes up Valentina:
 
    | Page | URL | Use |
    |---|---|---|
-   | Control dashboard | http://127.0.0.1:7878/ | Chat simulator, modes, expressions, demo screen |
+   | Control dashboard | http://127.0.0.1:7878/ | Chat simulator, modes, expressions, agent intelligence, demo screen |
    | OBS stage | http://127.0.0.1:7878/stage | Browser source for OBS (`?frame=portrait`, `?chroma=1`, `?nosub=1`) |
 
 Browsers only play audio after a first click on the page. OBS browser sources play without it.
 
-## How one turn works
+## How one turn works now
 
 ```mermaid
 flowchart LR
-    C[Chat comment] --> M{Moderation}
-    M -- insult --> X[Dropped]
-    M -- ok --> D[Director]
-    I[No comments] --> D
-    D --> L[LLM streams text]
-    L --> S[Sentence chunker]
-    S --> T[Deepgram TTS per sentence]
-    T --> A[Viseme analyzer]
-    A --> E[SSE audio_chunk events]
-    E --> B[Stage: Web Audio + ARKit lip-sync]
+    C[Comment / timer / operator] --> A[Agent loop]
+    A --> P[Perception<br/>clock, chat, screen, offer, memory hints]
+    P --> M[Relevant memory<br/>immediate + episodic + per-user + continuity]
+    M --> L[One LLM call<br/>reasoning effort by complexity]
+    L --> F[Decision frame #V1<br/>JSON-free, ~30 tokens]
+    F --> V{Validation<br/>cooldown · caps · rate · whitelist}
+    V -- silence --> S[No audio, state recorded]
+    V -- speak --> B[Cue to avatar/dashboard]
+    B --> T[Sentence chunker]
+    T --> D[Deepgram Flux TTS per sentence]
+    D --> E[60 FPS ARKit visemes → SSE]
 ```
 
-1. The **director** picks the next job: a queued comment first, otherwise one of Valentina's own lines.
-2. The **LLM** streams the answer. It opens with a mood tag (`[alegre]`, `[pensativa]`…) that sets the avatar's expression.
-3. Each finished sentence goes to **Deepgram** right away; sentences are synthesized in parallel and played in order.
-4. The **viseme analyzer** turns the audio into 60 FPS ARKit mouth weights.
-5. Audio and weights reach the browser as ~250 ms chunks over Server-Sent Events, and the stage plays them gaplessly.
+1. The agent loop wakes up on a relevant event (a comment, an adaptive timer, an operator command or the end of a turn)
+   — never on a fixed 250 ms cadence.
+2. It builds a compact **perception** of the moment and recalls only the memory that matters for this decision.
+3. One LLM request produces a **decision frame** (one line, `#V1 key=value …`) followed by the spoken text, streamed.
+4. The frame is validated: authorized module/scene/expression only, commercial cooldown, consecutive-intervention cap,
+   LLM rate limits and token budget.
+5. The voice starts on the first complete sentence while the rest of the text still streams, so the metadata line adds
+   only ~0.1 s to the current comment→voice latency.
+6. The outcome is recorded (memory, state, repetitions, tokens) and the next evaluation time is adapted.
 
-## Brain
+## Cognitive brain
 
-### Provider
+### Crates
 
-The brain is pluggable. The active one is chosen with `LLM_PROVIDER`:
-
-| Value | Model | Notes |
-|---|---|---|
-| `opencode` (current) | `deepseek-v4.1-flash` via OpenCode Go | OpenAI-compatible chat completions, `reasoning_effort: low` |
-| `anthropic` | `LLM_MODEL` (e.g. `claude-sonnet-5-5`) | Needs `ANTHROPIC_API_KEY` |
-| `ollama` | `qwen2.5:7b` local | Free, ~5 GB RAM, lower quality; warmed up at startup |
-| `rules` | none | Scripted answers only |
-
-If the chosen provider has no key, the server falls back to the local Ollama model. If the model fails or takes more than 12 s to produce its first sentence, the scripted line for that topic plays instead, so she never freezes.
-
-Requests run through `curl` with its configuration piped on stdin, so API keys never appear in the process list.
-
-### What she knows
-
-The system prompt is built once at startup from:
-
-- **Persona** (`VALENTINA_SYSTEM_PROMPT` in `crates/commercial-brain/src/lib.rs`): a calm, warm, funny Peruvian AI host who is also the team's data analyst and programmer. She talks like a person, not a brochure, and uses short sentences, natural pauses ("…") and an occasional soft filler or sigh. She doesn't greet like a manual, doesn't introduce herself again and again, and doesn't talk just to fill air.
-- **Sales goal**: win clients without sounding pushy. Current offer: write to WhatsApp **973 601 133** for a discount and a one-month free trial. She mentions it now and then, not every turn.
-- **Honesty rules**: system facts, prices and plans come only from the knowledge base. She matches features to the viewer's business and invents no prizes, raffles, dates, holidays or news. She never asks for private data in public chat.
-- **Knowledge base**: `knowledge/producto.md`, `knowledge/funcionalidades.md`, `knowledge/migracion_y_planes.md`.
-
-Every request also carries today's date in Peru, so she never guesses the day.
-
-### Memory
-
-She remembers the last 12 exchanges of the live (24 messages: viewer comments, show directions and her own lines). This is how she recalls a viewer's business or city and avoids repeating stories.
-
-### Moderation and safety
-
-- **Word filter** (`is_offensive`): insults and slurs in Peruvian and general Spanish (including leetspeak and stretched letters) are rejected before reaching the model.
-- **LLM judgment**: for subtler cases (harassment, sexual content, mockery) the model answers `IGNORAR` and the turn is dropped silently, without interrupting her.
-- **Prompt injection**: comments are quoted as untrusted text. Demo screens, scenes and gestures are chosen deterministically from the comment's topic, never by the model, so viewers cannot drive the browser demo.
-- **Language guard**: a sentence in a non-Latin script (a known qwen drift into Chinese) cuts the answer before it reaches the voice.
-
-## Show director
-
-The director (`run_director` in `crates/orchestrator/src/main.rs`) ticks every 250 ms.
-
-**Priority**
-
-- A new comment replaces a monologue at once (playing or being prepared).
-- A comment that arrives while another viewer's answer plays waits its turn.
-- Insults never interrupt anything.
-
-**Own lines (automatic mode)**
-
-Each round of 7 monologues is shuffled at random:
-
-| Kind | Per round | Word budget | Content |
-|---|---|---|---|
-| Thought | 3 | 32 | A short remark, reflection or observation; no pitch |
-| Audience question | 1 | 32 | Invites the chat to comment |
-| Work case | 1 | 65 | A realistic case from her job, ending on a real feature if natural |
-| System tip | 1 | 45 | One useful thing about the module on screen, through a simple case |
-| Offer | 1 | 45 | The WhatsApp offer, told through a client |
-
-Work cases draw a character (18), a situation (18) and a tone (6) from shuffle bags, so nothing repeats until the whole list is used. Only cases and tips advance the on-screen demo module, so consecutive ones show different screens.
-
-**Rests and pacing**
-
-- After her own line she stays quiet for 6–14 s, as if reading the chat. After answering a viewer she picks up again after 2.5–5 s.
-- The next line is generated while the current one still plays, so a turn starts right when the previous one ends.
-- Inside a turn, real silence is inserted after each sentence: 650 ms after "…", 500 ms after a question, 320 ms after a period, 140 ms after a comma cut.
-- Answers stop at the first sentence ending past the word budget (never mid-sentence), with a hard ceiling 30 words above it.
-
-**Replies to comments**
-
-Up to 55 words. Short and direct by default; when a viewer asks something that invites one (a business problem, something curious, what happened to her), she tells a brief case from her job.
-
-## Voice and lip-sync
-
-| Piece | Detail |
+| Crate | Responsibility |
 |---|---|
-| TTS | Deepgram Flux `/v2/speak`, voice `flux-valentina-es`, speed 0.6, expressivity −1 |
-| Streaming | PCM read as it arrives; each sentence synthesized in parallel |
-| Phone numbers | 9-digit numbers are read digit by digit in groups ("nueve siete tres, seis cero uno…"); subtitles keep the digits |
-| Currency | "S/ 99" is spoken as "99 soles" |
-| Lip-sync | `SpeechVisemeAnalyzer`: LPC formants → Spanish vowels, lip closures, 19 ARKit channels at 60 FPS, 14-frame lookahead, 1.5 s context window |
-| Browser | Web Audio schedules chunks gaplessly with a 0.3 s pre-roll; underruns shift the clock so lips stay in sync |
-| Subtitles | The full text so far travels with the first chunk of each sentence |
+| `crates/cognitive-core` | Perception, decision frame + parser, adaptive scheduler, hybrid memory, prompt assembly, transcript quality metrics |
+| `crates/orchestrator` | Agent loop, LLM transport, TTS/viseme streaming, HTTP/SSE, dashboard telemetry |
+| `crates/commercial-brain` | Moderation, comment queue/grouping, verified contingency answers (scripted text is contingency only) |
+| `crates/director-protocol` | Validated cue/action enums shared with the avatar and demo executor |
+| `crates/viseme-engine` | Spanish viseme analysis (unchanged) |
 
-### SSE events (`GET /api/events`)
+### Decision contract
 
-| Event | Fields | Meaning |
+The model must answer with one line of compact metadata, then the speech:
+
+```text
+#V1 i=reply t=inventario m=carismatica mod=kardex sc=demo st=demo to=Rosa n=conecta_kardex_con_bodega
+Rosa, con el kardex dejas de adivinar cuánto te queda...
+```
+
+| Key | Meaning | Values |
 |---|---|---|
-| Turn packet | `turn_id`, `streaming: true`, `cue`, `active_expression`, `active_route`, `stats` | A new turn starts; sets expression, gesture and demo screen |
-| `kind: "audio_chunk"` | `turn_id`, `seq`, `sample_rate`, `pcm_base64`, `frames`, `final`, `subtitle?` | Audio and visemes for the turn; `final` marks the end |
+| `s` | speak or stay silent | `1` (default) / `0` |
+| `i` | intent | `init continue reply group ask explain reflect opine joke topic resume feature offer apology observe silence ignore wait` or a free-form conversational slug |
+| `t` | topic slug | one or two words |
+| `m` | avatar expression | `alegre carismatica confiada pensativa sorprendida preocupada` |
+| `e` | expression energy | `0.0`–`1.0` |
+| `mod` | demo module to show | `dashboard facturar documentos pos caja productos clientes kardex compras tesoreria sire cotizaciones gre hoteles tienda` |
+| `sc` | OBS scene | `presenter demo consulting lead` |
+| `st` | sales stage | `discovery value demo objection trial migration` |
+| `o` | commercial push | `0` / `soft` / `direct` |
+| `to` | addressed viewers | up to 4 public names |
+| `n` | short operator note | ≤ 12 words |
+
+Rules enforced by code, not by the prompt:
+
+- Unknown modules, scenes, stages and moods are **discarded** (and reported as decision warnings) — the model cannot
+  reach the browser or the shell.
+- `s=0` produces no audio at all.
+- `o=direct` is downgraded to `none` during the commercial cooldown unless the viewer asked about price/trial/ purchase.
+- A headerless answer (model ignores the protocol) is still spoken with safe defaults and flagged
+  `modelo (sin metadatos)`.
+- The header is stripped from every sentence before it reaches TTS (defence in depth).
+
+### Capabilities, not a sequence
+
+Available actions: start a conversation, continue a topic, answer a comment, group related comments, ask, explain,
+reflect, state a perspective, tell a contextual joke, change topic, resume a pending conversation, show a feature,
+present the offer, acknowledge an error, observe, ignore inappropriate content, stay silent. There is **no** required
+cycle, no fixed distribution of thoughts/questions/stories/offers, no random character rotation and no word budget per
+monologue kind. The model may propose another conversational intent as long as its actions stay whitelisted.
+
+### Perception
+
+Every decision receives a compact Spanish block:
+
+- real date and time in Peru, live duration;
+- chat activity in the last 3 minutes, new comments with their importance and age;
+- unanswered questions still in the queue;
+- time since her last intervention, its length and excerpt, consecutive interventions;
+- current topic, recent topics, what she already explained in the last 6 minutes (anti-repetition);
+- the demo module on screen and the OBS scene;
+- time since the last commercial mention and the remaining cooldown;
+- recognized returning viewers with what they talked about;
+- the authorized tools available;
+- audience metrics **only if** the real TikTok integration reports them (this deployment reports none — she is told not
+  to invent numbers).
+
+Viewer text is sanitized (no newlines, no `#` protocol markers, no control characters) and always rendered inside
+guillemets as untrusted data.
+
+### Internal state
+
+Functional variables only — no claims of feelings or consciousness:
+
+| Variable | Meaning |
+|---|---|
+| `current_topic` / `recent_topics` | conversation thread |
+| `current_module` / `current_scene` | what is on screen |
+| `expression` | current avatar expression preset |
+| `last_capability`, `last_excerpt`, `last_words`, `last_turn_unix` | last intervention and result |
+| `curiosity` | open questions / consecutive speaking pressure (0–1) |
+| `fatigue` | repetition + monologue streak (0–1) |
+| `commercial_interest` | a commercial question is pending |
+| `last_result` | outcome of the previous action |
+| `next_evaluation` (scheduler) | next allowed cognitive evaluation |
+
+### Hybrid memory
+
+| Kind | What it holds | Bound |
+|---|---|---|
+| Immediate | recent exchanges (viewer/Valentina) of the live | 24 |
+| Episodic | what happened: answers, features shown, offers, corrections, topics | 120 |
+| Per-user | public username, interests, business, last questions, turns | 60 |
+| Semantic | verified facts from `knowledge/` + a curated fact index, recalled by keyword | 14 facts |
+| Continuity | open threads, used examples, offer history, corrections | 8 / 20 / 12 |
+
+Only the relevant selection is rendered for each decision (≤ ~1.4k chars): the model never receives the whole history.
+Persistence is a single bounded JSON snapshot at `.valentina/memory.json`, written atomically (temp file + rename) at
+the end of each turn and reloaded at startup, so a restart keeps the viewers and threads. No database, no vector store.
+
+Privacy: only public usernames, truncated public excerpts (≤ 240 chars) and inferred interests are stored; nothing from
+moderated/dropped comments, no private data, no analytics identifiers.
+
+### Adaptive pacing and silences
+
+- Silence between her own turns adapts to chat activity, elapsed time and pending questions (min 6 s → up to ~2× the
+  configured maximum while the chat is dead). Delays are deterministic functions of the context, not random numbers.
+- After answering a viewer she comes back sooner (4–25 s) than after her own monologue.
+- After `VALENTINA_MAX_CONSECUTIVE` (7) interventions without audience reply, the scheduler forces a real pause.
+- If nothing valuable exists, the decision is `s=0`: no audio, no cue, just state and telemetry.
+- A **critical question** (real question, addressed to her, long message or commercial need) may interrupt a monologue,
+  preferably when the current sentence ends (sentence boundaries are tracked from the synthesized audio, waiting at most
+  `VALENTINA_INTERRUPT_MAX_WAIT_SECS`, 2.5 s). Greetings, emojis and jokes never interrupt.
+- A prepared decision is discarded when a newer comment or operator event supersedes it (job sequence).
+
+### Commercial intelligence
+
+- The finality is to present and sell Facturador PRO 4, but conversation is not a funnel: she first understands the
+  business, detects a real problem and only then recommends a feature.
+- WhatsApp number, trial conditions and price reference come from **configuration** and the verified knowledge base; the
+  model is told not to invent discounts, clients, testimonials or features.
+- Commercial cooldown (default 240 s) is enforced by the scheduler for `o=soft|direct`; an explicit price/trial
+  question bypasses it because answering is service, not advertising.
+- The offer is never the closing line of a technical explanation (prompt rule) and repeated questions get a short
+  acknowledgment instead of the same explanation again.
+
+### Provider, reasoning and limits
+
+- The provider stays pluggable (`opencode` DeepSeek, `anthropic`, `ollama`, `rules`).
+- Each provider exposes its own profile (reasoning support, context size, first-sentence and request timeouts,
+  temperature); unsupported parameters are never sent.
+- `LLM_REASONING=auto` (default): light reasoning for conversations, deeper reasoning for complex product/technical
+  questions. `LLM_REASONING=high` forces the deeper path for every decision (DeepSeek V4.1 "en alto").
+- Guards: max evaluations per minute (12), minimum interval between evaluations (1.5 s), hourly token budget (500k),
+  consecutive-intervention cap, repetition detection, memory growth caps.
+- Provider health: exponential backoff (20 s → 300 s) after failures, so an outage never becomes a request storm.
+
+### Contingency (provider failure or `rules` mode)
+
+- A real question gets the **verified** predefined answer for its intent (the only place predefined text may speak).
+- Idle time prefers silence; after a long outage a single neutral line is allowed, never an advert.
+- Commentary: the model may also decide `IGNORAR` for inappropriate content; the turn is dropped silently.
+
+### Security
+
+- Deterministic moderation (insults/slurs/injection markers) before the model; subtle harassment is handled by the
+  model's ignore decision.
+- Viewer comments are untrusted data: quoted, sanitized, never able to forge a decision frame or a system instruction.
+- Authorized environment control only: demo module, scene, expression, gesture, gaze, silence. No shell, no arbitrary
+  navigation, no code execution, no browser control.
+- The internal decision protocol, persona and instructions are never spoken or revealed.
+
+## Dashboard of intelligence
+
+The control center adds an **Inteligencia del Agente** panel with operational metadata only (never private reasoning):
+
+intent, active topic, selected action, expression, recognized users, recalled memory (items/people/episodes), next
+evaluation countdown, LLM latency and first-token time, token usage, detected repetitions, last commercial mention,
+provider state, silence reason and the model's short operator note.
+
+Operator controls: modes `automático` / `manual` / `pausado`, **Siguiente turno** (force one decision), **Cancelar
+acción** (supersede audio and stop the current action), expression previews, demo module navigation and the ERP iframe.
 
 ### HTTP API
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/comment` | `{username, text}`; returns at once (`accepted`, `answering`, `queued`); 400 if moderated |
-| POST | `/api/next-turn` | Operator skip: start the next comment or a new line now |
-| POST | `/api/mode` | `automatic` (talks on her own), `manual` (answers only), `paused` |
+| POST | `/api/comment` | `{username, text}`; returns at once (`accepted`, `queued`); 400 if moderated/injection |
+| POST | `/api/next-turn` | Operator nudge: the agent decides now (409 if paused) |
+| POST | `/api/agent/cancel` | Cancel the current decision/audio |
+| POST | `/api/mode` | `automatic`, `manual`, `paused` |
 | POST | `/api/expression` | Force one of six expression presets, optionally with a spoken preview |
-| GET | `/api/state` | Last turn packet |
+| GET | `/api/state` | Last packet + live agent telemetry |
+| GET | `/api/events` | SSE: turn packets, audio chunks, `kind:"agent"` telemetry |
+| GET | `/api/memory` | Bounded memory summary (users, pending threads, episodes) |
 
-## Avatar
+### SSE events
 
-The current model is `web/assets/valentina_rigged.glb`, a contract-compatible placeholder until the commissioned professional rig arrives (brief in `avatar-pipeline/references/commission/`).
+| Event | Fields | Meaning |
+|---|---|---|
+| Turn packet | `turn_id`, `streaming`, `cue`, `active_expression`, `active_route`, `stats`, `agent` | A turn starts; sets expression, gesture, demo screen and shows the decision |
+| `kind:"audio_chunk"` | `turn_id`, `seq`, `sample_rate`, `pcm_base64`, `frames`, `final`, `subtitle?` | Audio + visemes; `final` marks the end |
+| `kind:"agent"` | `agent` telemetry | Decision/state update (also emitted for silences) |
 
-- **Rig**: Mixamo-named bones for the bust, arms (with twist bones) and hands, plus hair spring chains; dual-quaternion skinning; procedural arm solver, blinking, gaze and breathing.
-- **Face**: 52 ARKit blend shapes; six expression presets (`alegre`, `carismatica`, `confiada`, `pensativa`, `sorprendida`, `preocupada`) driven by the model's mood tag.
-- **Teeth**: two 14-tooth arches with gums (`avatar-pipeline/build_teeth.py`). The arch is centred on the mouth (the face is ~2.5 mm asymmetric) and follows the cheek profile, so the teeth reach both lip corners without dark gaps. A poke-through check confirmed no tooth or gum crosses the skin at rest, with the jaw fully open, or smiling.
-- **Rebuild order**: `fix_arm_skinning` → `build_teeth` → `repaint_eyes` → `refine_hands` (see `README.md`). The pre-fix model is kept as `avatar-pipeline/export/valentina_rigged_preteethfix.glb`.
+## Voice and lip-sync
+
+Unchanged from the previous architecture (TTS, streaming, viseme analysis, avatar, OBS):
+
+| Piece | Detail |
+|---|---|
+| TTS | Deepgram Flux `/v2/speak`, voice `flux-valentina-es`, speed 0.6, expressivity −1 |
+| Streaming | PCM read as it arrives; every sentence synthesized in parallel, played in order |
+| Phone numbers | 9-digit numbers read digit by digit; subtitles keep the digits |
+| Lip-sync | LPC formants → Spanish vowels, 19 ARKit channels at 60 FPS, 14-frame lookahead |
+| Browser | Web Audio gapless scheduling with 0.3 s pre-roll; underruns shift the clock |
+| Safety | protocol lines / markdown / emojis never reach the synthesizer |
 
 ## Measured performance
 
-| Metric | Before | Now |
+| Metric | Before (documented) | Now (measured) |
 |---|---|---|
-| Comment → first audio (scripted answer) | 19.5 s | 0.8 s |
-| Comment → voice heard (DeepSeek, interrupting a monologue) | — | 2.8–3.5 s |
-| Comment → voice heard (waiting behind another answer) | — | ~1.2 s after that answer ends |
-| Silence between back-to-back turns | ~3.6 s | ~1.2 s |
-| Quiet rest between her own lines | none | 6–14 s (by design) |
-| DeepSeek thinking before the first sentence | — | 1.7–2.4 s (cannot be disabled on this model) |
+| Comment → decision metadata (one `#V1` line) | — | 2.2–3.3 s average to the first frame (model reasoning + prefill) |
+| Protocol overhead (first frame → first speakable sentence) | — | **70–115 ms** |
+| Comment → voice, nothing playing (real server, real TTS) | 2.8–3.5 s | **3.2–4.0 s** typical, 4.0–6.9 s under provider peaks |
+| Decision → first PCM audio chunk (TTS first chunk) | ~0.8 s | **0.6–0.9 s** |
+| Comment arriving while another answer plays | ~1.2 s after that answer ends | decision packet 2.6–3.4 s after the comment; speaks ~0.7 s after the packet |
+| Urgent question interrupting an autonomous monologue | not automatic | cut **7.75 s before** the monologue's natural end, at a sentence boundary |
+| Greeting/emoji during an answer | did not interrupt | does not interrupt (measured: previous turn ran to completion, answer waited 154 ms after it) |
+| 30 min with nobody watching | non-stop scripted monologues | 11 autonomous interventions / 29 silences, adaptive holds 9→18→36→60 s |
+| LLM calls per decision | 1 | **1** |
+| Tokens per decision (system prompt cached) | ~8.3k | **~9.7k** (8.7k–10k, mostly the cached persona + knowledge) |
+| Idle-hour cost (silence decisions only) | not applicable | ~390k tokens per 30 min before the silent backoff; hourly budget stops it at 500k |
+| Deep reasoning on a complex product question | not applicable | up to 9.4 s to the first sentence (`LLM_REASONING=auto`) |
+
 
 ## Configuration
+
+All variables live in `.env` (git-ignored); `.env.example` documents every one.
 
 | Variable | Purpose |
 |---|---|
 | `DEEPGRAM_API_KEY` | Voice (required for audio) |
 | `DEEPGRAM_VOICE_MODEL`, `DEEPGRAM_VOICE_SPEED`, `DEEPGRAM_VOICE_EXPRESSIVITY` | Voice tuning |
-| `LLM_PROVIDER` | `opencode`, `anthropic`, `ollama` or `rules` |
-| `OPENCODE_API_KEY`, `OPENCODE_MODEL`, `OPENCODE_BASE_URL` | OpenCode Go brain |
+| `LLM_PROVIDER` | `opencode`, `anthropic`, `ollama` or `rules` (contingencies only) |
+| `OPENCODE_API_KEY`, `OPENCODE_MODEL`, `OPENCODE_BASE_URL` | OpenCode Go brain (DeepSeek V4.1 by default) |
 | `ANTHROPIC_API_KEY`, `LLM_MODEL` | Claude brain (optional) |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | Local fallback brain |
+| `LLM_REASONING` | `auto` (light by default, deep for complex questions), `low`, `medium`, `high` |
+| `LLM_SUPPORTS_REASONING`, `LLM_FIRST_SENTENCE_TIMEOUT_SECS`, `LLM_REQUEST_TIMEOUT_SECS`, `LLM_TEMPERATURE` | Provider-capability overrides (empty = detected) |
+| `VALENTINA_MEMORY_PATH` | Memory snapshot (default `.valentina/memory.json`) |
+| `VALENTINA_WHATSAPP`, `VALENTINA_TRIAL_TEXT`, `VALENTINA_PRICE_REFERENCE` | Offer facts injected into the prompt (never invented by the model) |
+| `VALENTINA_COMMERCIAL_COOLDOWN_SECS` | Commercial cooldown (default 240) |
+| `VALENTINA_IDLE_MIN_SECS`, `VALENTINA_IDLE_MAX_SECS` | Adaptive silence between her own turns (6 / 55) |
+| `VALENTINA_REPLY_GAP_MIN_SECS`, `VALENTINA_REPLY_GAP_MAX_SECS` | Silence after answering a viewer (4 / 25) |
+| `VALENTINA_MAX_CONSECUTIVE`, `VALENTINA_CONSECUTIVE_COOLDOWN_SECS` | Consecutive-intervention cap (7) and forced pause (18) |
+| `VALENTINA_SILENCE_HOLD_SECS` | Base hold after a silence decision (escalates ×2 up to 60 s) |
+| `VALENTINA_INTERRUPT_MAX_WAIT_SECS` | Longest wait for a sentence boundary when cutting a monologue (2.5) |
+| `VALENTINA_LLM_CALLS_PER_MIN`, `VALENTINA_LLM_MIN_INTERVAL_SECS`, `VALENTINA_TOKEN_BUDGET_HOUR` | Model rate and budget guards (12 / 1.5 / 500k) |
 | `ORCHESTRATOR_BIND` | Listen address (default `127.0.0.1:7878`) |
 
-`.env` is git-ignored; `.env.example` lists every variable.
+
+## Tests
+
+### Automated suites
+
+```bash
+cargo test --workspace
+node --test web/test/*.test.mjs
+```
+
+**Measured on this machine (macOS, Apple M4, Rust 1.95, Node 22):**
+
+| Suite | Result |
+|---|---|
+| `cargo test --workspace` | **86 passed, 0 failed** — 35 cognitive-core unit, 16 live-scenario integrations, 21 orchestrator (LLM/audio/HTTP/agent), 5 commercial-brain, 2 director-protocol, 7 viseme-engine |
+| `node --test web/test/*.test.mjs` | **24 passed, 2 failed** — the two failures are the pre-existing avatar face-geometry tests (`the rounded O…`, `the eye overlays…`), identical before this work and unrelated to the brain |
+| `cargo clippy --workspace --all-targets` | new/modified crates clean; only the pre-existing `viseme-engine`/`director-protocol` doc/style warnings remain |
+
+The Rust scenarios cover the 30-minute broadcast without viewers, multiple users, complex technical questions,
+non-billing conversation, a returning viewer, repeated questions, a spontaneous topic change, resuming an interrupted
+thread, a correction, a rejected offer, offensive comments, prompt injection, provider outage, restart persistence,
+excessive advertising, duplicate/unauthorized actions and headerless model output.
+
+
+### Conversation evaluations with the real model
+
+The offline harness drives the production prompt, memory, scheduler and decision protocol against the configured
+provider (no HTTP server, no TTS) and evaluates a whole session transcript:
+
+```bash
+cargo run -p orchestrator --bin transcript_eval -- --turns 18 \
+  --scenario tests/eval/scenario_showcase.json --out .valentina/eval_showcase.json
+LLM_REASONING=low cargo run -p orchestrator --bin transcript_eval -- --turns 18
+```
+
+The scenario files under `tests/eval/` cover: multiple viewers, complex technical questions, non-billing conversation,
+a returning viewer, repeated questions, topic change request, an interrupted thread, an offensive comment, a
+prompt-injection attempt and a session with no viewers at all.
+
+### Results of the sessions evaluated against the real model (DeepSeek V4.1 Flash)
+
+| Scenario | Interventions | Silences | Words/turn | Ends in question | Repeats an explanation | Commercial mentions | Quality |
+|---|---|---|---|---|---|---|---|
+| `showcase` (auto reasoning) | 10 | 8 | 39.2 | 40% | **0%** | 10% | **passes** |
+| `showcase` (`LLM_REASONING=low`) | 12 | 6 | 40.3 | 33% | **0%** | 8% | **passes** |
+| `repeats` (price/trial questions repeated) | 6 | 2 | 27.0 | 17% | **0%** | 50%¹ | **passes** |
+| `idle` (30 min without viewers) | 11 | 29 | 36.4 | 18% | **0%** | 0% | **passes** |
+
+¹ a session where every single question is about price or trial: the commercial density is a property of the scenario,
+not of the behaviour, so the stress scenario uses a commercial profile (`--max-commercial-ratio 0.65`).
+
+| Latency (model only) | Average | Maximum |
+|---|---|---|
+| `showcase` auto · first `#V1` frame | 2 239 ms | 6 566 ms |
+| `showcase` auto · first speakable sentence | 2 321 ms | 6 689 ms |
+| `showcase` low · first `#V1` frame | 3 152 ms | 9 269 ms |
+| `showcase` low · first speakable sentence | 3 265 ms | 9 406 ms |
+| `repeats` · first sentence | 2 968 ms | 5 951 ms |
+| `idle` · first sentence | 1 495 ms | 9 941 ms |
+
+Tokens: ~9.7k per decision (cached system prompt + perception + response).
+
+### Real transcript (showcase, auto reasoning)
+
+```text
+00 · [group · carismatica · 3777 ms] Rosa, una bodega con cuaderno es el caso más común que veo, y sí se puede
+     ordenar. Con el POS vendes rápido, y al cerrar caja ya sabes cuánto entró sin sumar hojas. Y Carlos, el plan
+     ilimitado está en noventa y nueve soles al mes, con comprobantes y usuarios sin límite. La prueba de un mes es
+     gratis y en modo demo.
+01 · [reply · confiada · 2834 ms] Sí, doctora Elena. Tiene kardex por lote con fecha de vencimiento, así sabe qué se
+     le vence primero antes de que sea pérdida.
+02 · [reply · confiada · 2974 ms] Marco, el 10.5% sí lo tiene, es la tasa especial MYPE para restaurantes. Comandas
+     de cocina no, eso te lo digo de frente: no hay mapa de mesas ni envío a cocina. Lo que sí resuelve es la boleta
+     al 10.5, la venta rápida en POS y tu inventario.
+03 · [group · confiada · 4606 ms] Jorge, sí: el RVIE y el RCE se generan y se comparan contra la propuesta de SUNAT,
+     y de ahí sale el archivo para CONCAR o CONTASIS. Tu contador deja de esperar planillas. Y TransSur, las guías de
+     remisión electrónicas sí están, y la detracción SPOT también.
+05 · (silencio) la modelo decidió no intervenir · próxima evaluación en 9 s
+06 · [continue · confiada · 6963 ms] Marco, algo que sí te va a servir: en el POS cobras mixto en la misma boleta,
+     efectivo con Yape o tarjeta, y el borrador queda guardado si se corta la luz a media venta.
+07 · [reply · carismatica · 3336 ms] Rosa, para una bodega el inventario es simple: tú registras lo que entra y cada
+     venta descuenta stock sola. Aquí en el kardex ves cuánto te queda de cada producto y cuánto vale tu mercadería.
+     ¿Qué parte era la que te confundía?
+11 · [topic · alegre · 4556 ms] Lucia, tiene razón, nos pusimos muy técnicos. Cambio de tema: son las dos y veinte de
+     la mañana y sigues aquí, así que algo te tiene entretenida. ¿Qué prefieres, que hablemos de negocios raros o de
+     inventos tecnológicos que nadie pidió?
+```
+
+### Real transcript (30 minutes without a single viewer)
+
+```text
+00 · [init · carismatica · 4482 ms] Son las dos y veinte de la mañana y aquí sigo, oye. Mientras arranca esto, te
+     cuento algo que casi nadie revisa antes de emitir: si el RUC de tu cliente está habido y activo. El sistema lo
+     avisa antes de que mandes la factura.
+01 · [continue · confiada · 4354 ms] Y algo que sí genera rechazos: no puedes emitir una factura con fecha de hace
+     una semana. El sistema te frena a los tres días calendario, así no te enteras del error cuando ya es multa.
+02 · [ask · carismatica · 5675 ms] Mientras el chat despierta, si alguien anda por aquí: cuéntame qué vendes. Con eso
+     te digo qué parte del sistema te ahorraría más tiempo, sin vueltas.
+03 · [topic · pensativa · 5450 ms] A esta hora ya casi nadie anda por acá, así que aprovecho para algo que sí importa
+     a fin de mes: el kardex valorizado en formato 13.1. Lo dejo en pantalla. Si tu stock no cuadra, el problema casi
+     nunca es la venta, es lo que nunca se registró.
+04 · [topic · confiada · 6810 ms] Ya que nadie escribe, dejo una duda que sí vale: ¿revisas que la factura que te
+     entrega tu proveedor exista de verdad ante SUNAT? Con un clic el sistema te lo confirma, y te ahorras el susto de
+     meter un gasto que no existe.
+05..08 · (silencio) 9 s → 18 s → 36 s → 60 s (backoff adaptativo)
+09 · [topic · pensativa · 6236 ms] Cambio de tema para no repetirme: si cobras mensualidades, alquileres o servicios
+     fijos, el sistema emite solo esos comprobantes cada día a las seis de la mañana. Tú no digitas nada, solo revisas.
+```
+
+### End-to-end smoke test (real server, real Deepgram TTS)
+
+`node scripts/e2e_smoke.mjs` measures the same thing the previous architecture documented. Results of the last run:
+
+| Measurement | Result |
+|---|---|
+| Comment → decision packet (nothing playing) | 3.3–5.5 s (includes the model's reasoning) |
+| Decision packet → first PCM audio | 0.6–0.9 s |
+| Comment → voice | 4.0 s (3.2 s in the fastest run) |
+| Second viewer while an answer plays | packet 2.6 s after the comment, voice 3.2 s after the comment |
+| Greeting/emoji during an answer | does **not** interrupt; the previous turn completes |
+| Urgent question during a monologue | cut 7.75 s before the natural end, at a sentence boundary |
+| Prompt injection / insult | HTTP 400 (never reaches the model) |
+| Forged `#V1` line inside a comment | accepted but sanitized; the decision is unaffected |
+| Duplicate speech in the packet | none |
+| Errors/warnings in the server log | none |
+
+
+## Architecture rules kept
+
+- Pure Rust orchestrator, no new infrastructure: no LangChain/CrewAI/AutoGen, no vector database, no microservices.
+- One model call per decision; the circuit breaker and the contingencies cover failures.
+- The audiovisual pipeline was not rewritten: audio streaming, visemes, avatar, OBS and stage playback are the same
+  components, now fed by validated decisions instead of scripted directions.
+- Secrets only from `.env` (git-ignored); keys never appear in the process list (curl config on stdin).
+- TikTok chat is adversarial input and is treated as data everywhere.
 
 ## Files
 
 | Area | Path |
 |---|---|
-| Persona, show planner, moderation, scripted fallbacks | `crates/commercial-brain/src/lib.rs` |
-| LLM providers, sentence chunker, mood tags, voicing | `crates/orchestrator/src/llm.rs` |
-| Director, turns, audio streaming, HTTP/SSE server | `crates/orchestrator/src/main.rs` |
-| Viseme analyzer | `crates/viseme-engine/src/analyzer.rs` |
-| Stage renderer and streamed playback | `web/js/avatar-stage.js` |
-| Dashboard and OBS page | `web/js/control-center.js`, `web/stage.html` |
+| Perception, decision protocol/parser, scheduler, memory, prompt, quality metrics | `crates/cognitive-core/src/` |
+| Agent loop, telemetry, memory wiring | `crates/orchestrator/src/agent.rs` |
+| LLM providers, provider profiles, sentence chunker, speech cleanup | `crates/orchestrator/src/llm.rs` |
+| HTTP/SSE server, TTS streaming, viseme pipeline | `crates/orchestrator/src/lib.rs` |
+| Moderation, comment queue, contingency answers | `crates/commercial-brain/src/lib.rs` |
+| Offline conversation evaluator | `crates/orchestrator/src/bin/transcript_eval.rs` |
+| Evaluation scenarios | `tests/eval/*.json` |
+| Dashboard panel and formatting | `web/js/agent-panel.js`, `web/js/control-center.js`, `web/index.html` |
 | Knowledge base | `knowledge/*.md` |
-| Avatar pipeline | `avatar-pipeline/*.py` |
-
-## Tests
-
-```bash
-cargo test --workspace
-```
-
-```bash
-node --test web/test/*.test.mjs
-```
-
-Rust tests cover moderation, the show planner (no repeats, round mix), the sentence chunker, mood tags, phone-number voicing, pauses and the date. Two web face tests ("rounded O" and the eyelids test) were already failing before this work.
 
 ## Known limits and risks
 
-- **OpenCode Go terms**: its documentation says Go is designed for coding agents and that traffic is monitored for abuse. A live presenter is not that kind of traffic, so the account could be limited. Usage limits: 20% of the monthly allowance per 5 hours, 50% per week.
+- **OpenCode Go terms**: its documentation says Go is designed for coding agents and that traffic is monitored for
+  abuse. A live presenter is not that kind of traffic, so the account could be limited.
 - **Exposed key**: the OpenCode key was once pasted in a chat; it should be rotated.
-- **Response time**: DeepSeek V4.1 Flash always reasons first (~2 s). Faster answers would need a model that can switch reasoning off.
-- **Restarts**: the story shuffle bags and chat memory reset when the server restarts.
+- **Reasoning latency**: DeepSeek V4.1 Flash always reasons first. With `LLM_REASONING=auto` simple conversation stays
+  close to the previous latency, but complex product questions pay for the deeper reasoning (see the table above).
+- **No audience metrics**: this deployment has no real TikTok viewers/likes/events source; Valentina is explicitly told
+  not to invent them. The perception model already supports the fields for when the integration exists.
+- **Demo executor**: decisions can request whitelisted demo modules and scenes, but the Playwright executor is still the
+  isolated demo environment limitation described in `AGENTS.md`; the dashboard/OBS follow the requested route.
 - **Placeholder avatar**: the procedural face is temporary until the professional rig is delivered.
-- **Not under version control**: the project folder is not a git repository, so none of this is committed.
+- **Memory snapshot**: one JSON file per live; concurrent orchestrators writing the same path are not coordinated
+  (run a single instance per broadcast).
+- **Idle cost**: an empty chat still costs a decision every hold period (~9.7k tokens each, mostly the cached system
+  prompt). The silent backoff stretches holds to 60 s and the hourly budget (500k tokens, configurable) is a hard stop;
+  for multi-hour silent broadcasts consider raising `VALENTINA_TOKEN_BUDGET_HOUR` or lowering the idle frequency.
+- **Provider variance**: measured latency depends on the provider's queue; the same scenario ranged 2.2–3.3 s between
+  runs. The protocol adds only ~0.1 s; the rest is model reasoning.
+- **Deep reasoning trade-off**: complex product questions use the deeper path and can take up to ~9 s to the first
+  sentence. Force `LLM_REASONING=low` if the live demands faster answers over depth.

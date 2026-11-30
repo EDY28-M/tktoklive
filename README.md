@@ -1,6 +1,10 @@
 # Valentina Studio
 
-The Rust director still owns the default studio and OBS output. The optional **VTuber 3D** page uses Open-LLM-VTuber as a conversation and audio source while rendering Valentina in the existing Three.js stage. It does not install a second renderer or import Live2D assets.
+Valentina runs the default studio and OBS output from the Rust orchestrator. The brain is autonomous: every turn the
+language model emits one validated decision frame (intent, topic, expression, demo module, scene, offer) and the
+orchestrator only executes it. Perception, hybrid memory, adaptive pacing, commercial cooldown and telemetry live in
+`crates/cognitive-core` and `crates/orchestrator/src/agent.rs`; see [VALENTINA.md](VALENTINA.md) for the full
+architecture, configuration and measured results. The optional **VTuber 3D** page uses Open-LLM-VTuber as a conversation and audio source while rendering Valentina in the existing Three.js stage. It does not install a second renderer or import Live2D assets.
 
 ## Try the optional 3D mode
 
@@ -12,6 +16,22 @@ The Rust director still owns the default studio and OBS output. The optional **V
 The 3D page opens its **own** WebSocket session; it does not mirror the Live2D browser tab or the Rust/OBS conversation. The mode works only from a loopback-served page. It accepts text, WAV audio and supported expression IDs; it does not load upstream avatars, images or URLs. Open-LLM-VTuber provides audio levels rather than phonemes, so its lip-sync is amplitude-based. Its TTS is not automatically Deepgram; the native Valentina mode still uses its own voice and Spanish ARKit analyzer. The integration tests use recorded and synthetic fixtures, not a live provider or a physical microphone.
 
 For a disconnected status, confirm the upstream web service responds on port `12393`. Do not run this mode with an untrusted server bound to that port or expose the scope to a remote browser. On the 16 GB host, avoid testing a heavy local LLM at the same time as Blender and OBS.
+
+## Evaluate the brain
+
+The autonomous behaviour is validated in three layers:
+
+```bash
+cargo test --workspace                    # unit + integration scenarios (scheduler, memory, decision protocol, quality)
+node --test web/test/*.test.mjs           # dashboard panel formatting and avatar motion tests
+cargo run -p orchestrator --bin transcript_eval -- --turns 18 --scenario tests/eval/scenario_showcase.json
+                                          # full conversation against the configured provider (no server, no TTS)
+```
+
+`node scripts/eval_report.mjs .valentina/eval_*.json` summarises the transcripts (latency, repetition, commercial
+density, quality issues). `node scripts/e2e_smoke.mjs` starts the orchestrator with the real provider and Deepgram,
+sends comments, and measures comment→decision, decision→audio, queuing behind an answer, graceful interruption and the
+moderation guards.
 
 ## Check or regenerate avatar motion
 

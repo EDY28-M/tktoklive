@@ -3,10 +3,21 @@ name = "orchestrator"
 version.workspace = true
 edition.workspace = true
 
+default-run = "orchestrator"
+
+[lib]
+name = "orchestrator"
+path = "src/lib.rs"
+
+[[bin]]
+name = "orchestrator"
+path = "src/main.rs"
+
 [dependencies]
 director-protocol = { path = "../director-protocol" }
 viseme-engine = { path = "../viseme-engine" }
 commercial-brain = { path = "../commercial-brain" }
+cognitive-core = { path = "../cognitive-core" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

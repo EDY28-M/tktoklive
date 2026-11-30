@@ -33,6 +33,11 @@
         Siguiente turno
       </button>
 
+      <button class="btn btn-danger" id="btn-cancel-action" type="button" title="Cancela la intervención actual y deja a Valentina en silencio">
+        Cancelar acción
+      </button>
+
+      <a class="btn" href="/api/memory" target="_blank" rel="noopener">Memoria del agente</a>
       <a class="btn" href="/stage" target="_blank" rel="noopener">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
         Señal OBS 9:16
@@ -118,6 +123,8 @@
           <button class="btn btn-primary" type="submit">Enviar</button>
         </form>
 
+        <div class="chat-status" id="chat-status">La respuesta se transmite en vivo por SSE; el agente decide qué hacer con cada comentario.</div>
+
         <div class="chips-wrap">
           <button class="chip-btn" type="button" data-user="Carlos" data-question="Tengo una ferretería y manejo todo en Excel, ¿cómo paso mis 2000 productos?">Ferretería + Excel</button>
           <button class="chip-btn" type="button" data-user="Dra. Elena" data-question="Tengo una farmacia, ¿controla lotes y fechas de vencimiento?">Farmacia + Lotes</button>
@@ -126,6 +133,30 @@
           <button class="chip-btn" type="button" data-user="Jorge" data-question="¿Genera SIRE RVIE/RCE y exporta a CONCAR?">SIRE + CONCAR</button>
           <button class="chip-btn" type="button" data-user="TransSur" data-question="¿Emite Guías de Remisión GRE y controla detracciones SPOT?">GRE + Tesorería</button>
         </div>
+      </div>
+
+      <div class="panel agent-panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Inteligencia del Agente</h2>
+          <span class="agent-badge is-muted" id="agent-provider-badge">sin datos</span>
+        </div>
+
+        <div class="agent-topline">
+          <div class="agent-cell">
+            <span class="agent-label">Intención</span>
+            <span class="agent-value" id="agent-intent">—</span>
+          </div>
+          <div class="agent-cell">
+            <span class="agent-label">Tema activo</span>
+            <span class="agent-value" id="agent-topic">—</span>
+          </div>
+          <div class="agent-cell">
+            <span class="agent-label">Live</span>
+            <span class="agent-value" id="agent-live">—</span>
+          </div>
+        </div>
+
+        <div class="agent-grid" id="agent-rows" aria-live="polite"></div>
       </div>
 
       <div class="panel">

@@ -1,0 +1,14 @@
+[package]
+name = "cognitive-core"
+version.workspace = true
+edition.workspace = true
+description = "Autonomous decision loop, hybrid memory and adaptive pacing for the Valentina live presenter"
+
+[dependencies]
+director-protocol = { path = "../director-protocol" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+commercial-brain = { path = "../commercial-brain" }
