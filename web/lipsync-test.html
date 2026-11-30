@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Valentina — prueba de lip-sync</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #10141d; color: #e2e8f0; font-family: -apple-system, sans-serif; }
+    #wrap { position: fixed; inset: 0; }
+    canvas { width: 100%; height: 100%; display: block; }
+    #ui { position: fixed; left: 16px; top: 16px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    button, select { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: inherit; cursor: pointer; }
+    #status { font-size: 13px; opacity: 0.8; }
+  </style>
+  <script type="importmap">{ "imports": { "three": "/vendor/three/build/three.module.js" } }</script>
+</head>
+<body>
+  <div id="wrap"><canvas id="c"></canvas></div>
+  <div id="ui">
+    <button id="speak">Hablar</button>
+    <select id="frame" aria-label="Encuadre">
+      <option value="closeup">Primer plano</option>
+      <option value="medium">Medio</option>
+      <option value="wide">Amplio (manos)</option>
+    </select>
+    <select id="emotion" aria-label="Expresión">
+      <option value="friendly">Carismática</option>
+      <option value="enthusiastic">Alegre</option>
+      <option value="thoughtful">Pensativa</option>
+      <option value="surprised">Sorprendida</option>
+      <option value="attentive">Confiada</option>
+      <option value="understanding">Preocupada</option>
+    </select>
+    <select id="gesture" aria-label="Gesto">
+      <option value="open_hand_explain">Explicar</option>
+      <option value="welcome_wave">Saludar</option>
+      <option value="point_to_screen">Señalar pantalla</option>
+      <option value="nod_affirmative">Asentir</option>
+      <option value="head_tilt_listen">Escuchar</option>
+      <option value="count_on_fingers">Enumerar</option>
+      <option value="idle_breath">Reposo</option>
+    </select>
+    <select id="gaze" aria-label="Mirada">
+      <option value="">Automática</option>
+      <option value="camera">Cámara</option>
+      <option value="screen">Pantalla</option>
+      <option value="chat_feed">Chat</option>
+      <option value="thoughtful_up_right">Lado y arriba</option>
+    </select>
+    <span id="status">cargando…</span>
+  </div>
+  <script type="module">
+    // Dev page: plays /assets/test/speech.wav with frames from
+    //   cargo run -p viseme-engine --example analyze_wav -- web/assets/test/speech.wav web/assets/test/speech_frames.json 0.3
+    import { ValentinaAvatarStage } from '/js/avatar-stage.js';
+    const status = document.getElementById('status');
+    const stage = new ValentinaAvatarStage(document.getElementById('c'), {
+      enableOrbit: true,
+      onReady: (info) => {
+        stage.setFraming('closeup');
+        status.textContent = `${info.morphCount} expresiones · ${info.skinned ? 'esqueleto' : 'sin esqueleto'}`;
+      },
+    });
+    window.stage = stage;
+    const [frames, wav] = await Promise.all([
+      fetch('/assets/test/speech_frames.json').then((r) => r.json()),
+      fetch('/assets/test/speech.wav').then((r) => r.arrayBuffer()),
+    ]);
+    let bin = '';
+    const bytes = new Uint8Array(wav);
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const audioB64 = btoa(bin);
+    const packet = {
+      viseme_frames: frames,
+      audio_wav_base64: audioB64,
+    };
+    window.speak = () => stage.playTurn({
+      ...packet,
+      cue: {
+        emotion: document.getElementById('emotion').value,
+        emotion_intensity: 0.8,
+        gesture: document.getElementById('gesture').value,
+        gaze: document.getElementById('gaze').value,
+        speech: 'Hola, soy Valentina…',
+      },
+    });
+    document.getElementById('speak').onclick = window.speak;
+    document.getElementById('frame').onchange = (e) => stage.setFraming(e.target.value);
+  </script>
+</body>
+</html>

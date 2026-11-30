@@ -1,0 +1,80 @@
+{
+ "version": 1,
+ "axis": "+Y local (child.position=(0,length,0))",
+ "units": "metres, world Y-up after glTF export",
+ "chains": {
+  "pony": {
+   "bones": [
+    "Hair_Pony_0",
+    "Hair_Pony_1",
+    "Hair_Pony_2",
+    "Hair_Pony_3",
+    "Hair_Pony_4",
+    "Hair_Pony_5"
+   ],
+   "stiffness": 0.55,
+   "drag": 0.35,
+   "gravity": 0.6,
+   "radius": 0.02,
+   "lengths": [
+    0.07433,
+    0.08062,
+    0.08515,
+    0.08538,
+    0.07533,
+    0.07517
+   ],
+   "parent": "mixamorigHead"
+  },
+  "sideL": {
+   "bones": [
+    "Hair_SideL_0",
+    "Hair_SideL_1",
+    "Hair_SideL_2",
+    "Hair_SideL_3"
+   ],
+   "stiffness": 0.7,
+   "drag": 0.45,
+   "gravity": 0.5,
+   "radius": 0.015,
+   "lengths": [
+    0.08252,
+    0.09287,
+    0.08322,
+    0.08307
+   ],
+   "parent": "mixamorigHead"
+  },
+  "sideR": {
+   "bones": [
+    "Hair_SideR_0",
+    "Hair_SideR_1",
+    "Hair_SideR_2",
+    "Hair_SideR_3"
+   ],
+   "stiffness": 0.7,
+   "drag": 0.45,
+   "gravity": 0.5,
+   "radius": 0.015,
+   "lengths": [
+    0.08252,
+    0.09287,
+    0.08322,
+    0.08307
+   ],
+   "parent": "mixamorigHead"
+  }
+ },
+ "colliders_hint": {
+  "head_sphere": {
+   "bone": "mixamorigHead",
+   "center_local_blender_world": [
+    0.0,
+    -0.035,
+    0.675
+   ],
+   "radius": 0.095
+  },
+  "shoulders": "add two spheres at the shoulder joints (r~0.07) if side locks clip the jacket"
+ }
+}

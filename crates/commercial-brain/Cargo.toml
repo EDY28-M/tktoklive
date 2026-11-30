@@ -1,0 +1,10 @@
+[package]
+name = "commercial-brain"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+director-protocol = { path = "../director-protocol" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

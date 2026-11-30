@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Valentina 3D — Señal OBS 9:16</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 35%, #1E2536 0%, #0A0C11 85%);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    body.is-chroma {
+      background: transparent !important;
+    }
+    #stage-canvas {
+      width: 100vw;
+      height: 100vh;
+      display: block;
+    }
+    .obs-subtitle {
+      position: fixed;
+      left: 24px;
+      right: 24px;
+      bottom: 24px;
+      background: rgba(13, 15, 20, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 10px;
+      padding: 12px 16px;
+      color: #F1F5F9;
+      font-size: 16px;
+      line-height: 1.45;
+      text-align: center;
+    }
+    #vtuber-panel {
+      position: fixed;
+      top: 0.75rem;
+      left: 0.75rem;
+      width: min(28rem, calc(100% - 1.5rem));
+      padding: 0.65rem;
+      border: 1px solid #475569;
+      border-radius: 0.5rem;
+      background: #10141d;
+      color: #f1f5f9;
+    }
+    #vtuber-panel summary { cursor: pointer; }
+    #vtuber-panel form { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.5rem; }
+    #vtuber-panel input {
+      flex: 1 1 14rem;
+      min-width: 0;
+      font: inherit;
+      background: #1e293b;
+      color: inherit;
+      border: 1px solid #64748b;
+      border-radius: 0.25rem;
+      padding: 0.4rem;
+    }
+    #vtuber-panel button {
+      font: inherit;
+      border: 1px solid #64748b;
+      border-radius: 0.25rem;
+      background: #334155;
+      color: inherit;
+      padding: 0.35rem 0.6rem;
+      cursor: pointer;
+    }
+    #vtuber-panel button:disabled { opacity: 0.55; cursor: default; }
+    #vtuber-status { display: block; margin-top: 0.5rem; font-size: 0.85rem; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="stage-canvas"></canvas>
+  <div class="obs-subtitle" id="obs-subtitle">Valentina · Presentadora Virtual IA</div>
+  <details id="vtuber-panel" hidden open>
+    <summary>Open-LLM-VTuber · modo 3D local</summary>
+    <form id="vtuber-form">
+      <button id="vtuber-connect" type="button">Conectar</button>
+      <button id="vtuber-stop" type="button" disabled>Interrumpir</button>
+      <button id="vtuber-mic" type="button" disabled>Grabar voz</button>
+      <input id="vtuber-input" type="text" maxlength="2000" placeholder="Mensaje para Valentina" aria-label="Mensaje para Valentina" disabled />
+      <button id="vtuber-send" type="submit" disabled>Enviar</button>
+    </form>
+    <output id="vtuber-status" role="status">Sin conexión.</output>
+  </details>
+
+  <script type="module">
+    import { ValentinaAvatarStage } from '/js/avatar-stage.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const isChroma = params.get('chroma') === '1' || params.get('transparent') === '1';
+    const framing = params.get('frame') || 'medium';
+    if (isChroma) document.body.classList.add('is-chroma');
+
+    const stage = new ValentinaAvatarStage(document.getElementById('stage-canvas'), {
+      transparent: isChroma,
+      enableOrbit: false,
+      onReady: () => stage.setFraming(framing),
+    });
+    // Rig inspection from devtools: /stage?debug=1 on a loopback host only.
+    if (params.get('debug') === '1' && ['127.0.0.1', 'localhost', '[::1]'].includes(window.location.hostname)) {
+      window.valentinaStage = stage;
+    }
+
+    const subEl = document.getElementById('obs-subtitle');
+    if (params.get('nosub') === '1') subEl.style.display = 'none';
+
+    function handlePacket(pkt) {
+      if (pkt?.kind === 'audio_chunk') {
+        if (pkt.subtitle) subEl.textContent = pkt.subtitle;
+        return stage.pushAudioChunk(pkt);
+      }
+      if (!pkt || !pkt.cue) return;
+      subEl.textContent = pkt.cue.speech;
+      stage.playTurn(pkt);
+    }
+
+    if (params.get('source') === 'vtuber') {
+      const panel = document.getElementById('vtuber-panel');
+      const form = document.getElementById('vtuber-form');
+      const connect = document.getElementById('vtuber-connect');
+      const stop = document.getElementById('vtuber-stop');
+      const mic = document.getElementById('vtuber-mic');
+      const input = document.getElementById('vtuber-input');
+      const send = document.getElementById('vtuber-send');
+      const status = document.getElementById('vtuber-status');
+      panel.hidden = false;
+      if (!['127.0.0.1', 'localhost', '[::1]'].includes(window.location.hostname)) {
+        connect.disabled = true;
+        status.textContent = 'Este modo solo se puede abrir desde el equipo local.';
+      } else {
+        const [{ VTuberSource }, { VTuberMic }] = await Promise.all([
+          import('/js/vtuber-source.js'),
+          import('/js/vtuber-mic.js'),
+        ]);
+        const micSupported = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder && window.OfflineAudioContext);
+        const labels = {
+          disconnected: 'Sin conexión.',
+          connecting: 'Conectando con el backend local…',
+          ready: 'Conectado. Envía un mensaje para probar el avatar.',
+          thinking: 'Esperando una respuesta…',
+          speaking: 'Valentina está hablando.',
+          stopped: 'Respuesta interrumpida.',
+          'stopped-before-start': 'Respuesta cancelada antes de empezar. Vuelve a conectar.',
+          'connection-error': 'No se pudo conectar. Verifica que el backend local esté activo en el puerto 12393.',
+          'response-error': 'El backend no pudo completar la respuesta.',
+          'audio-error': 'No se pudo reproducir el audio. Envía otro mensaje para volver a intentarlo.',
+          'queue-limit': 'Respuesta interrumpida porque superó el tamaño permitido.',
+          'mic-request': 'Esperando permiso para usar el micrófono…',
+          'mic-recording': 'Grabando voz (máximo 20 segundos).',
+          'mic-processing': 'Preparando la grabación…',
+          'mic-error': 'No se pudo capturar la voz. Revisa el permiso y vuelve a intentarlo.',
+          'mic-empty': 'La grabación está vacía.',
+          'mic-cancelled': 'Grabación cancelada.',
+        };
+
+        const renderState = (state) => {
+          if (!source.ready) microphone.cancel();
+          const recording = microphone.phase === 'recording';
+          const micBusy = microphone.phase !== 'idle';
+          status.textContent = labels[state];
+          connect.textContent = source.socket ? 'Desconectar' : 'Conectar';
+          stop.disabled = !source.busy && !micBusy;
+          stop.textContent = micBusy ? 'Cancelar grabación' : 'Interrumpir';
+          input.disabled = send.disabled = !source.ready || source.busy || micBusy;
+          mic.disabled = !micSupported || !source.ready || source.busy || (micBusy && !recording);
+          mic.textContent = recording ? 'Enviar grabación' : 'Grabar voz';
+        };
+
+        const source = new VTuberSource({
+          stage,
+          onSubtitle: (text) => { subEl.textContent = text; },
+          onState: renderState,
+        });
+        const microphone = new VTuberMic({
+          onStatus: renderState,
+          onSamples: (samples) => source.microphone(samples),
+        });
+        connect.onclick = () => source.socket ? source.disconnect() : source.connect();
+        stop.onclick = () => {
+          if (microphone.cancel()) renderState('mic-cancelled');
+          else source.interrupt();
+        };
+        mic.onclick = () => {
+          if (microphone.phase === 'recording') microphone.finish();
+          else if (micSupported && source.ready && !source.busy) void microphone.start();
+        };
+        form.onsubmit = (event) => {
+          event.preventDefault();
+          if (source.text(input.value)) input.value = '';
+        };
+        window.addEventListener('pagehide', () => source.disconnect());
+      }
+    } else {
+      fetch('/api/state').then((r) => r.json()).then(handlePacket).catch(() => {});
+
+      const sse = new EventSource('/api/events');
+      sse.onmessage = (ev) => {
+        try {
+          handlePacket(JSON.parse(ev.data));
+        } catch (_) {}
+      };
+    }
+  </script>
+</body>
+</html>
