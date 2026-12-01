@@ -45,7 +45,7 @@ async function configureBrowserPanel() {
       '<svg class="sys-icon" aria-hidden="true"><use href="/vendor/sunat/images/system-icons.svg#monitor"></use></svg>' +
       '<h3>Vista previa no disponible</h3>' +
       '<p>' + (demo.reason || 'El portal no permite vista embebida.') + '</p>' +
-      '<p class="system-field-hint">Para la transmisión, OBS captura esta pantalla directamente. Aquí puedes abrirla en una ventana aparte.</p>' +
+      '<p class="system-field-hint">OBS captura esta pantalla directamente; aquí puedes abrirla en otra ventana.</p>' +
       '<a class="system-button system-button-primary" href="' + demo.url + (currentRoute || DEFAULT_ROUTE) + '" target="_blank" rel="noopener">Abrir portal en ventana</a>';
     iframe.remove();
     const body = browserPanel.querySelector('.vl-browser-body') || browserPanel;

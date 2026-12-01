@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Valentina AI — Configuración</title>
+  <title>Valentina AI — Centro de control</title>
   <link rel="stylesheet" href="/vendor/sunat/css/bootstrap.css">
   <link rel="stylesheet" href="/vendor/sunat/css/system-theme.css">
   <link rel="stylesheet" href="/css/valentina-admin.css">
@@ -14,7 +14,7 @@
     <button type="button" class="system-mobile-menu" data-system-menu aria-label="Abrir menú" aria-controls="sidebar-left" aria-expanded="false"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#panel-left-open"></use></svg></button>
     <form class="system-search" role="search" onsubmit="return false">
       <svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#search"></use></svg>
-      <input name="search" type="search" data-config-search placeholder="Buscar configuración" aria-label="Buscar configuración">
+      <input name="search" type="search" data-config-search placeholder="Buscar ajuste" aria-label="Buscar ajuste">
     </form>
     <span class="system-badge vl-live-badge"><span class="vl-live-dot" aria-hidden="true"></span> EN VIVO</span>
     <span class="system-badge system-mono" id="voice-spec">flux-valentina-es · 0.8x · Exp 0</span>
@@ -45,12 +45,9 @@
       <a href="/config#agent" class="system-nav-link" data-nav-segment="agent"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#flask-conical"></use></svg><span class="system-nav-label">Inteligencia</span></a>
       <a href="/config#brain" class="system-nav-link" data-nav-segment="brain"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#chart-column"></use></svg><span class="system-nav-label">Cerebro</span></a>
       <a href="/config#voice" class="system-nav-link" data-nav-segment="voice"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#play"></use></svg><span class="system-nav-label">Voz</span></a>
-      <a href="/config#pacing" class="system-nav-link" data-nav-segment="pacing"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#gauge"></use></svg><span class="system-nav-label">Ritmo y límites</span></a>
-      <a href="/config#expressions" class="system-nav-link" data-nav-segment="expressions"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#eye"></use></svg><span class="system-nav-label">Expresiones</span></a>
-      <a href="/config#chat" class="system-nav-link" data-nav-segment="chat"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#send"></use></svg><span class="system-nav-label">Simulador de chat</span></a>
-      <a href="/config#module" class="system-nav-link" data-nav-segment="module"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#monitor"></use></svg><span class="system-nav-label">Módulo en pantalla</span></a>
+      <a href="/config#pacing" class="system-nav-link" data-nav-segment="pacing"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#gauge"></use></svg><span class="system-nav-label">Ritmo y sesión</span></a>
         <span class="system-nav-group"><span>Sistema</span></span>
-      <a href="/stage" class="system-nav-link" data-nav-segment="stage" target="_blank" rel="noopener"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#play"></use></svg><span class="system-nav-label">Señal OBS 9:16</span></a>
+      <a href="/stage" class="system-nav-link" data-nav-segment="stage" target="_blank" rel="noopener"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#monitor"></use></svg><span class="system-nav-label">Señal OBS 9:16</span></a>
       <a href="/api/memory" class="system-nav-link" data-nav-segment="memory" target="_blank" rel="noopener"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#database"></use></svg><span class="system-nav-label">Memoria del agente</span></a>
       </nav>
       <div class="system-sidebar-footer">
@@ -74,45 +71,143 @@
         <div class="system-dashboard vl-dashboard">
           <div class="system-page-heading">
             <div>
-              <h1>Configuración del agente</h1>
+              <h1>Centro de control</h1>
               <p>Operación, inteligencia y parámetros de Valentina.</p>
             </div>
             <div class="system-page-actions">
-              <div class="system-segmented vl-mode-switch" role="group" aria-label="Modo operativo">
-                <button class="mode-btn is-active" data-mode="automatic" type="button">Automático</button>
-                <button class="mode-btn" data-mode="manual" type="button">Manual</button>
-                <button class="mode-btn" data-mode="paused" type="button">Pausado</button>
-              </div>
-              <button class="system-button system-button-primary" id="btn-next-turn" type="button"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#play"></use></svg> Siguiente turno</button>
-              <button class="system-button system-button-danger" id="btn-cancel-action" type="button">Cancelar acción</button>
+              <button class="system-button system-button-primary" id="btn-next-turn" type="button"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#play"></use></svg> Siguiente</button>
+              <button class="system-button system-button-danger" id="btn-cancel-action" type="button">Cancelar</button>
               <a class="system-button" href="/" target="_blank" rel="noopener"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#monitor"></use></svg> Ver en vivo</a>
             </div>
           </div>
 
-          <div class="system-kpis">
-            <div><span>Modo</span><strong id="kpi-mode">—</strong></div>
-            <div><span>Respondidas</span><strong id="kpi-questions">0</strong></div>
-            <div><span>Educativos</span><strong id="kpi-idle">0</strong></div>
-            <div><span>Leads DEMO</span><strong id="kpi-leads">0</strong></div>
-            <div><span>Tiempo en vivo</span><strong id="kpi-uptime">—</strong></div>
+          <div class="vl-toolbar-row">
+          <div class="vl-tabs" role="tablist" aria-label="Secciones">
+            <button class="vl-tab is-active" data-tab="operacion" type="button" role="tab"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#layout-dashboard"></use></svg> <span>Operación</span></button>
+            <button class="vl-tab" data-tab="cerebro" type="button" role="tab"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#settings"></use></svg> <span>Cerebro y voz</span></button>
+            <button class="vl-tab" data-tab="ritmo" type="button" role="tab"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#gauge"></use></svg> <span>Ritmo y sesión</span></button>
+          </div>
+            <div class="system-segmented vl-mode-switch" role="group" aria-label="Modo operativo">
+              <button class="mode-btn is-active" data-mode="automatic" type="button">Automático</button>
+              <button class="mode-btn" data-mode="manual" type="button">Manual</button>
+              <button class="mode-btn" data-mode="paused" type="button">Pausado</button>
+            </div>
           </div>
 
-          <div class="vl-config-grid">
-            <div class="vl-col">
+          <section class="vl-tab-panel is-active" data-tab="operacion">
+            <div class="system-kpis vl-kpis">
+              <div><span class="vl-kpi-label"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#settings-2"></use></svg> Modo</span><strong class="vl-kpi-text" id="kpi-mode">—</strong></div>
+              <div><span class="vl-kpi-label"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#send"></use></svg> Respondidas</span><strong id="kpi-questions">0</strong></div>
+              <div><span class="vl-kpi-label"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#chart-column"></use></svg> Educativos</span><strong id="kpi-idle">0</strong></div>
+              <div><span class="vl-kpi-label"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#wallet"></use></svg> Leads DEMO</span><strong id="kpi-leads">0</strong></div>
+              <div><span class="vl-kpi-label"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#calendar-clock"></use></svg> Tiempo</span><strong class="vl-kpi-text" id="kpi-uptime">—</strong></div>
+            </div>
+
+            <div class="vl-op-grid">
               <div class="system-panel vl-flush" id="agent">
                 <div class="vl-panel-head">
-                  <h2 class="system-panel-title">Inteligencia del agente</h2>
+                  <div class="vl-panel-title-row">
+                    <span class="vl-panel-icon"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#flask-conical"></use></svg></span>
+                    <h2 class="system-panel-title">Inteligencia del agente</h2>
+                  </div>
                   <span class="system-badge is-muted" id="agent-provider-badge">sin datos</span>
                 </div>
                 <div class="vl-panel-body">
-                  <dl class="system-facts vl-facts" id="agent-rows"></dl>
+                  <dl class="system-facts vl-facts vl-facts-compact" id="agent-rows"></dl>
+                  <details class="vl-advanced" id="agent-more">
+                    <summary><svg class="sys-icon" aria-hidden="true"><use href="/vendor/sunat/images/system-icons.svg#chevron-right"></use></svg> Más telemetría</summary>
+                    <dl class="system-facts vl-facts" id="agent-rows-more"></dl>
+                  </details>
                 </div>
               </div>
 
-              <form id="config-form" novalidate>
+              <div class="vl-col">
+                <div class="system-panel vl-flush" id="expressions">
+                  <div class="vl-panel-head">
+                    <div class="vl-panel-title-row">
+                      <span class="vl-panel-icon"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#eye"></use></svg></span>
+                      <h2 class="system-panel-title">Expresiones</h2>
+                    </div>
+                    <label class="vl-switch">
+                      <input type="checkbox" id="speak-on-expr-toggle">
+                      Hablar
+                    </label>
+                  </div>
+                  <div class="vl-panel-body">
+                    <div class="system-option-grid vl-expr-grid">
+                  <label class="system-option vl-expr" data-expr="alegre">
+                    <input type="radio" name="vl-expression" value="alegre">
+                    <span><span class="vl-expr-title">Alegre</span><span class="vl-expr-sub">Entusiasta</span></span>
+                  </label>
+                  <label class="system-option vl-expr" data-expr="carismatica">
+                    <input type="radio" name="vl-expression" value="carismatica" checked>
+                    <span><span class="vl-expr-title">Carismática</span><span class="vl-expr-sub">Presenta</span></span>
+                  </label>
+                  <label class="system-option vl-expr" data-expr="confiada">
+                    <input type="radio" name="vl-expression" value="confiada">
+                    <span><span class="vl-expr-title">Confiada</span><span class="vl-expr-sub">Firme</span></span>
+                  </label>
+                  <label class="system-option vl-expr" data-expr="pensativa">
+                    <input type="radio" name="vl-expression" value="pensativa">
+                    <span><span class="vl-expr-title">Pensativa</span><span class="vl-expr-sub">Analítica</span></span>
+                  </label>
+                  <label class="system-option vl-expr" data-expr="sorprendida">
+                    <input type="radio" name="vl-expression" value="sorprendida">
+                    <span><span class="vl-expr-title">Sorprendida</span><span class="vl-expr-sub">Asombrada</span></span>
+                  </label>
+                  <label class="system-option vl-expr" data-expr="preocupada">
+                    <input type="radio" name="vl-expression" value="preocupada">
+                    <span><span class="vl-expr-title">Preocupada</span><span class="vl-expr-sub">Empática</span></span>
+                  </label>
+                    </div>
+                  </div>
+                </div>
+
+                <details class="system-panel vl-details vl-flush" id="chat">
+                  <summary class="vl-panel-head">
+                    <div class="vl-panel-title-row">
+                      <span class="vl-panel-icon"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#send"></use></svg></span>
+                      <h2 class="system-panel-title">Simulador de comentarios</h2>
+                    </div>
+                    <span class="system-badge is-muted">TikTok LIVE</span>
+                  <span class="vl-chevron"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#chevron-right"></use></svg></span></summary>
+                  <div class="vl-panel-body">
+                    <form class="vl-chat-form" id="chat-form">
+                      <div class="system-field">
+                        <label for="chat-user">Usuario</label>
+                        <input id="chat-user" type="text" value="Carlos" aria-label="Usuario TikTok">
+                      </div>
+                      <div class="system-field">
+                        <label for="chat-text">Comentario</label>
+                        <input id="chat-text" type="text" placeholder="Pregunta del espectador…" aria-label="Pregunta del espectador">
+                      </div>
+                      <button class="system-button system-button-primary" type="submit"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#send"></use></svg> Enviar</button>
+                    </form>
+                    <p class="system-field-hint" id="chat-status">El agente decide qué hacer con cada comentario.</p>
+                    <div class="vl-chip-row">
+                    <button class="vl-chip chip-btn" type="button" data-user="Carlos" data-question="Tengo una ferretería y manejo todo en Excel, ¿cómo paso mis 2000 productos?">Ferretería + Excel</button>
+                    <button class="vl-chip chip-btn" type="button" data-user="Dra. Elena" data-question="Tengo una farmacia, ¿controla lotes y fechas de vencimiento?">Farmacia + Lotes</button>
+                    <button class="vl-chip chip-btn" type="button" data-user="Marco" data-question="Tengo un restaurante MYPE, ¿tiene el IGV de 10.5% y comandas?">Restaurante 10.5%</button>
+                    <button class="vl-chip chip-btn" type="button" data-user="Lucía" data-question="¿Tienen módulo para hoteles con recepción por pisos?">Hoteles</button>
+                    <button class="vl-chip chip-btn" type="button" data-user="Jorge" data-question="¿Genera SIRE RVIE/RCE y exporta a CONCAR?">SIRE + CONCAR</button>
+                    <button class="vl-chip chip-btn" type="button" data-user="TransSur" data-question="¿Emite Guías de Remisión GRE y controla detracciones SPOT?">GRE + Tesorería</button>
+                    </div>
+                  </div>
+                </details>
+
+              </div>
+            </div>
+          </section>
+
+          <form id="config-form" novalidate>
+            <section class="vl-tab-panel" data-tab="cerebro">
+              <div class="vl-settings-grid">
                 <div class="system-panel system-panel-pad" id="brain">
-                  <h2 class="system-panel-title">Cerebro</h2>
-                  <div class="system-form-grid">
+                  <div class="vl-panel-title-row">
+                    <span class="vl-panel-icon"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#chart-column"></use></svg></span>
+                    <h2 class="system-panel-title">Cerebro</h2>
+                  </div>
+                  <div class="vl-field-grid">
                     <div class="system-field" data-searchable>
                       <label for="cfg-provider">Proveedor</label>
                       <select class="system-select" id="cfg-provider" name="provider"></select>
@@ -125,7 +220,7 @@
                     <div class="system-field" data-searchable>
                       <label for="cfg-reasoning">Razonamiento</label>
                       <select class="system-select" id="cfg-reasoning" name="reasoning">
-                        <option value="auto">auto — ligero, profundo si hace falta</option>
+                        <option value="auto">auto</option>
                         <option value="low">low</option>
                         <option value="medium">medium</option>
                         <option value="high">high</option>
@@ -136,178 +231,131 @@
                 </div>
 
                 <div class="system-panel system-panel-pad" id="voice">
-                  <h2 class="system-panel-title">Voz (Deepgram)</h2>
-                  <div class="system-form-grid">
+                  <div class="vl-panel-title-row">
+                    <span class="vl-panel-icon"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#play"></use></svg></span>
+                    <h2 class="system-panel-title">Voz</h2>
+                  </div>
+                  <div class="vl-field-grid">
                     <div class="system-field" data-searchable>
-                      <label for="cfg-voice-model">Modelo de voz</label>
+                      <label for="cfg-voice-model">Modelo</label>
                       <input id="cfg-voice-model" name="voice_model" type="text" autocomplete="off" spellcheck="false">
                     </div>
                     <div class="system-field" data-searchable>
-                      <label for="cfg-voice-speed">Velocidad (0.5–1.5)</label>
+                      <label for="cfg-voice-speed">Velocidad</label>
                       <input id="cfg-voice-speed" name="voice_speed" type="number" min="0.5" max="1.5" step="0.05">
                     </div>
                     <div class="system-field" data-searchable>
-                      <label for="cfg-voice-expressivity">Expresividad (−2…2, 0 normal)</label>
+                      <label for="cfg-voice-expressivity">Expresividad</label>
                       <input id="cfg-voice-expressivity" name="voice_expressivity" type="number" min="-2" max="2" step="1">
                     </div>
                   </div>
                   <p class="system-field-hint" id="cfg-voice-status">—</p>
                 </div>
+              </div>
 
-                <div class="system-panel system-panel-pad" id="pacing">
-                  <h2 class="system-panel-title">Ritmo, pausas y límites</h2>
-                  <div class="system-form-grid">
-                    <div class="system-field" data-searchable>
-                      <label for="cfg-cooldown">Enfriamiento comercial (s)</label>
-                      <input id="cfg-cooldown" name="commercial_cooldown_secs" type="number" min="30" max="3600" step="10">
-                    </div>
-                    <div class="system-field" data-searchable>
-                      <label for="cfg-idle-min">Silencio mínimo (s)</label>
-                      <input id="cfg-idle-min" name="idle_min_secs" type="number" min="1" max="300" step="0.5">
-                    </div>
-                    <div class="system-field" data-searchable>
-                      <label for="cfg-idle-max">Silencio máximo (s)</label>
-                      <input id="cfg-idle-max" name="idle_max_secs" type="number" min="1" max="900" step="0.5">
-                    </div>
-                    <div class="system-field" data-searchable>
-                      <label for="cfg-max-consecutive">Intervenciones seguidas</label>
-                      <input id="cfg-max-consecutive" name="max_consecutive" type="number" min="1" max="50" step="1">
-                    </div>
-                    <div class="system-field" data-searchable>
-                      <label for="cfg-silence-hold">Espera tras silencio (s)</label>
-                      <input id="cfg-silence-hold" name="silence_hold_secs" type="number" min="2" max="120" step="1">
-                    </div>
+              <div class="system-panel system-panel-pad" id="credentials">
+                <div class="vl-panel-title-row">
+                  <span class="vl-panel-icon"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#key-round"></use></svg></span>
+                  <h2 class="system-panel-title">Credenciales</h2>
+                </div>
+                <div class="vl-secret-row" id="cfg-secrets"></div>
+                <p class="system-field-hint">Claves en <code>.env</code>; Ollama y <code>rules</code> no necesitan clave.</p>
+                <p class="system-field-hint" id="cfg-paths">—</p>
+              </div>
+            </section>
+
+            <section class="vl-tab-panel" data-tab="ritmo">
+              <div class="system-panel system-panel-pad" id="pacing">
+                <div class="vl-panel-title-row">
+                  <span class="vl-panel-icon"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#gauge"></use></svg></span>
+                  <h2 class="system-panel-title">Ritmo y pausas</h2>
+                </div>
+                <div class="vl-field-grid">
+                  <div class="system-field" data-searchable>
+                    <label for="cfg-cooldown">Enfriamiento comercial (s)</label>
+                    <input id="cfg-cooldown" name="commercial_cooldown_secs" type="number" min="30" max="3600" step="10">
+                  </div>
+                  <div class="system-field" data-searchable>
+                    <label for="cfg-idle-min">Silencio mínimo (s)</label>
+                    <input id="cfg-idle-min" name="idle_min_secs" type="number" min="1" max="300" step="0.5">
+                  </div>
+                  <div class="system-field" data-searchable>
+                    <label for="cfg-idle-max">Silencio máximo (s)</label>
+                    <input id="cfg-idle-max" name="idle_max_secs" type="number" min="1" max="900" step="0.5">
+                  </div>
+                  <div class="system-field" data-searchable>
+                    <label for="cfg-max-consecutive">Intervenciones seguidas</label>
+                    <input id="cfg-max-consecutive" name="max_consecutive" type="number" min="1" max="50" step="1">
+                  </div>
+                  <div class="system-field" data-searchable>
+                    <label for="cfg-silence-hold">Espera tras silencio (s)</label>
+                    <input id="cfg-silence-hold" name="silence_hold_secs" type="number" min="2" max="120" step="1">
+                  </div>
+                </div>
+                <details class="vl-advanced">
+                  <summary><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#chevron-right"></use></svg> Límites del modelo</summary>
+                  <div class="vl-field-grid vl-field-grid-2" style="margin-top:10px">
                     <div class="system-field" data-searchable>
                       <label for="cfg-calls">Llamadas al LLM por minuto</label>
                       <input id="cfg-calls" name="llm_calls_per_min" type="number" min="1" max="60" step="1">
                     </div>
                     <div class="system-field" data-searchable>
-                      <label for="cfg-token-budget">Presupuesto de tokens por hora</label>
+                      <label for="cfg-token-budget">Tokens por hora</label>
                       <input id="cfg-token-budget" name="token_budget_hour" type="number" min="10000" max="10000000" step="10000">
                     </div>
                   </div>
-                </div>
+                </details>
+              </div>
 
-                <div class="system-panel system-panel-pad" id="credentials">
-                  <h2 class="system-panel-title">Credenciales</h2>
-                  <div class="vl-secret-row" id="cfg-secrets"></div>
-                  <p class="system-field-hint">Las claves se editan en <code>.env</code> y nunca se muestran aquí. Ollama y <code>rules</code> no necesitan clave.</p>
-                  <p class="system-field-hint" id="cfg-paths">—</p>
-                </div>
-
-                <div class="system-panel system-panel-pad">
-                  <div class="vl-form-actions">
-                    <button class="system-button system-button-primary" type="submit"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#circle-check"></use></svg> Guardar y aplicar</button>
-                    <button class="system-button" type="button" id="cfg-reload"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#refresh-cw"></use></svg> Recargar</button>
-                    <button class="system-button system-button-danger" type="button" id="cfg-reset">Restaurar valores</button>
-                    <span class="vl-status" id="cfg-status" role="status"></span>
+                <details class="system-panel vl-details vl-flush" id="module">
+                  <summary class="vl-panel-head">
+                    <div class="vl-panel-title-row">
+                      <span class="vl-panel-icon"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#monitor"></use></svg></span>
+                      <h2 class="system-panel-title">Módulo en pantalla</h2>
+                    </div>
+                    <a class="system-button system-button-small" href="/" target="_blank" rel="noopener">Ver en vivo <svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#arrow-right"></use></svg></a>
+                  <span class="vl-chevron"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#chevron-right"></use></svg></span></summary>
+                  <div class="vl-panel-body">
+                    <div class="vl-route-grid">
+                    <button class="vl-route-btn erp-nav-btn is-active" type="button" data-route="/dashboard">Dashboard</button>
+                    <button class="vl-route-btn erp-nav-btn" type="button" data-route="/documents/create">Facturar</button>
+                    <button class="vl-route-btn erp-nav-btn" type="button" data-route="/pos">POS</button>
+                    <button class="vl-route-btn erp-nav-btn" type="button" data-route="/items">Productos</button>
+                    <button class="vl-route-btn erp-nav-btn" type="button" data-route="/reports/kardex">Kardex</button>
+                    <button class="vl-route-btn erp-nav-btn" type="button" data-route="/treasury">Tesorería</button>
+                    <button class="vl-route-btn erp-nav-btn" type="button" data-route="/reports/sire/rvie">SIRE</button>
+                    <button class="vl-route-btn erp-nav-btn" type="button" data-route="/dispatches">GRE</button>
+                    <button class="vl-route-btn erp-nav-btn" type="button" data-route="/hotels/reception">Hoteles</button>
+                    </div>
+                    <p class="system-field-hint" id="route-status">La pantalla de la vista en vivo cambia con esta selección.</p>
                   </div>
-                  <ul class="vl-errors" id="cfg-errors" hidden></ul>
-                </div>
-              </form>
+                </details>
 
-              <div class="system-panel vl-flush" id="session">
-                <div class="vl-panel-head">
-                  <h2 class="system-panel-title">Sesión en vivo</h2>
-                  <span class="system-badge system-mono" id="session-route">/dashboard</span>
-                </div>
+              <details class="system-panel vl-details" id="session">
+                <summary class="vl-panel-head">
+                  <div class="vl-panel-title-row">
+                    <span class="vl-panel-icon"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#chart-column"></use></svg></span>
+                    <h2 class="system-panel-title">Última decisión (DirectorCue)</h2>
+                  </div>
+                  <div class="vl-panel-title-row">
+                    <span class="system-badge system-mono" id="session-route">/dashboard</span>
+                    <span class="vl-chevron"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#chevron-right"></use></svg></span>
+                  </div>
+                </summary>
                 <div class="vl-panel-body">
                   <pre class="vl-json" id="director-json"></pre>
                 </div>
-              </div>
+              </details>
+            </section>
+
+            <div class="vl-savebar vl-hidden" id="config-savebar">
+              <button class="system-button system-button-primary" type="submit"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#circle-check"></use></svg> Guardar y aplicar</button>
+              <button class="system-button" type="button" id="cfg-reload"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#refresh-cw"></use></svg> Recargar</button>
+              <button class="system-button system-button-danger" type="button" id="cfg-reset">Restaurar</button>
+              <span class="vl-status" id="cfg-status" role="status"></span>
             </div>
-
-            <div class="vl-col">
-              <div class="system-panel vl-flush" id="expressions">
-                <div class="vl-panel-head">
-                  <h2 class="system-panel-title">Expresiones</h2>
-                  <label class="vl-switch">
-                    <input type="checkbox" id="speak-on-expr-toggle">
-                    Hablar al cambiar
-                  </label>
-                </div>
-                <div class="vl-panel-body">
-                  <div class="system-option-grid vl-expr-grid">
-                <label class="system-option vl-expr" data-expr="alegre">
-                  <input type="radio" name="vl-expression" value="alegre">
-                  <span><span class="vl-expr-title">Alegre</span><span class="vl-expr-sub">Entusiasta · saludo</span></span>
-                </label>
-                <label class="system-option vl-expr" data-expr="pensativa">
-                  <input type="radio" name="vl-expression" value="pensativa">
-                  <span><span class="vl-expr-title">Pensativa</span><span class="vl-expr-sub">Analítica · lentes</span></span>
-                </label>
-                <label class="system-option vl-expr" data-expr="sorprendida">
-                  <input type="radio" name="vl-expression" value="sorprendida">
-                  <span><span class="vl-expr-title">Sorprendida</span><span class="vl-expr-sub">Asombrada · rebote</span></span>
-                </label>
-                <label class="system-option vl-expr" data-expr="confiada">
-                  <input type="radio" name="vl-expression" value="confiada">
-                  <span><span class="vl-expr-title">Confía</span><span class="vl-expr-sub">Determinada · firme</span></span>
-                </label>
-                <label class="system-option vl-expr" data-expr="preocupada">
-                  <input type="radio" name="vl-expression" value="preocupada">
-                  <span><span class="vl-expr-title">Preocupada</span><span class="vl-expr-sub">Empática · atención</span></span>
-                </label>
-                <label class="system-option vl-expr" data-expr="carismatica">
-                  <input type="radio" name="vl-expression" value="carismatica" checked>
-                  <span><span class="vl-expr-title">Carismática</span><span class="vl-expr-sub">Animada · presenta</span></span>
-                </label>
-                  </div>
-                  <p class="system-field-hint">El cambio se aplica al avatar en vivo al instante.</p>
-                </div>
-              </div>
-
-              <div class="system-panel vl-flush" id="chat">
-                <div class="vl-panel-head">
-                  <h2 class="system-panel-title">Simulador de comentarios</h2>
-                  <span class="system-badge is-muted">TikTok LIVE</span>
-                </div>
-                <div class="vl-panel-body">
-                  <form class="vl-chat-form" id="chat-form">
-                    <div class="system-field">
-                      <label for="chat-user">Usuario</label>
-                      <input id="chat-user" type="text" value="Carlos" aria-label="Usuario TikTok">
-                    </div>
-                    <div class="system-field">
-                      <label for="chat-text">Comentario</label>
-                      <input id="chat-text" type="text" placeholder="Pregunta del espectador (ej. Tengo ferretería y uso Excel)…" aria-label="Pregunta del espectador">
-                    </div>
-                    <button class="system-button system-button-primary" type="submit"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#send"></use></svg> Enviar</button>
-                  </form>
-                  <p class="system-field-hint" id="chat-status">La respuesta se transmite en vivo por SSE; el agente decide qué hacer con cada comentario.</p>
-                  <div class="vl-chip-row">
-              <button class="vl-chip chip-btn" type="button" data-user="Carlos" data-question="Tengo una ferretería y manejo todo en Excel, ¿cómo paso mis 2000 productos?">Ferretería + Excel</button>
-              <button class="vl-chip chip-btn" type="button" data-user="Dra. Elena" data-question="Tengo una farmacia, ¿controla lotes y fechas de vencimiento?">Farmacia + Lotes</button>
-              <button class="vl-chip chip-btn" type="button" data-user="Marco" data-question="Tengo un restaurante MYPE, ¿tiene el IGV de 10.5% y comandas?">Restaurante 10.5%</button>
-              <button class="vl-chip chip-btn" type="button" data-user="Lucía" data-question="¿Tienen módulo para hoteles con recepción por pisos?">Hoteles</button>
-              <button class="vl-chip chip-btn" type="button" data-user="Jorge" data-question="¿Genera SIRE RVIE/RCE y exporta a CONCAR?">SIRE + CONCAR</button>
-              <button class="vl-chip chip-btn" type="button" data-user="TransSur" data-question="¿Emite Guías de Remisión GRE y controla detracciones SPOT?">GRE + Tesorería</button>
-                  </div>
-                </div>
-              </div>
-
-              <div class="system-panel vl-flush" id="module">
-                <div class="vl-panel-head">
-                  <h2 class="system-panel-title">Módulo en pantalla</h2>
-                  <a class="system-button system-button-small" href="/" target="_blank" rel="noopener">Ver en vivo <svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#arrow-right"></use></svg></a>
-                </div>
-                <div class="vl-panel-body">
-                  <div class="vl-route-grid">
-              <button class="vl-route-btn erp-nav-btn is-active" type="button" data-route="/dashboard">Dashboard</button>
-              <button class="vl-route-btn erp-nav-btn" type="button" data-route="/documents/create">Facturar</button>
-              <button class="vl-route-btn erp-nav-btn" type="button" data-route="/pos">POS</button>
-              <button class="vl-route-btn erp-nav-btn" type="button" data-route="/items">Productos</button>
-              <button class="vl-route-btn erp-nav-btn" type="button" data-route="/reports/kardex">Kardex</button>
-              <button class="vl-route-btn erp-nav-btn" type="button" data-route="/treasury">Tesorería</button>
-              <button class="vl-route-btn erp-nav-btn" type="button" data-route="/reports/sire/rvie">SIRE</button>
-              <button class="vl-route-btn erp-nav-btn" type="button" data-route="/dispatches">GRE</button>
-              <button class="vl-route-btn erp-nav-btn" type="button" data-route="/hotels/reception">Hoteles</button>
-                  </div>
-                  <p class="system-field-hint" id="route-status">La pantalla de la página en vivo cambia con esta selección.</p>
-                </div>
-              </div>
-            </div>
-          </div>
+            <ul class="vl-errors" id="cfg-errors" hidden></ul>
+          </form>
         </div>
       </section>
     </div>

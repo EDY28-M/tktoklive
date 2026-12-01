@@ -20,6 +20,7 @@
   <header class="header system-header">
     <button type="button" class="system-mobile-menu" data-system-menu aria-label="Abrir menú" aria-controls="sidebar-left" aria-expanded="false"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#panel-left-open"></use></svg></button>
     <span class="system-badge vl-live-badge"><span class="vl-live-dot" aria-hidden="true"></span> EN VIVO</span>
+    <span class="system-badge is-ok" id="live-mode-badge">Automático</span>
     <span class="system-badge system-mono" id="voice-spec">flux-valentina-es · 0.8x · Exp 0</span>
     <span class="system-date-chip" data-system-date></span>
     <div class="system-account">
@@ -78,10 +79,9 @@
           <div class="system-page-heading">
             <div>
               <h1>Estudio en vivo</h1>
-              <p>Lo que ve la audiencia: Valentina y la pantalla del sistema.</p>
+              <p>Valentina y la pantalla del sistema, tal como lo ve la audiencia.</p>
             </div>
             <div class="system-page-actions">
-              <span class="system-badge is-ok" id="live-mode-badge">Automático</span>
               <span class="vl-uptime" id="live-uptime">00:00</span>
               <a class="system-button" href="/config"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#settings"></use></svg> Configuración</a>
               <a class="system-button system-button-primary" href="/stage" target="_blank" rel="noopener"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#play"></use></svg> Señal OBS 9:16</a>
@@ -90,6 +90,13 @@
 
           <div class="vl-live-grid">
             <div class="system-panel vl-flush">
+              <div class="vl-panel-head">
+                <div class="vl-panel-title-row">
+                  <span class="vl-panel-icon"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#monitor"></use></svg></span>
+                  <h2 class="system-panel-title">Escenario 9:16</h2>
+                </div>
+                <span class="system-badge is-muted">OBS-ready</span>
+              </div>
               <div class="vl-stage-wrap">
                 <div class="vl-stage">
                   <canvas id="avatar-canvas"></canvas>

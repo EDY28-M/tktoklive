@@ -17,6 +17,13 @@ html.dashboard-system .vl-live-grid {
   grid-template-columns: minmax(300px, 420px) minmax(0, 1fr);
   gap: var(--sys-gap);
   align-items: stretch;
+  min-height: calc(100vh - var(--sys-header-h) - 150px);
+}
+
+html.dashboard-system .vl-live-grid > .system-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 html.dashboard-system .vl-config-grid {
@@ -67,16 +74,20 @@ html.dashboard-system .vl-nowrap {
 /* ------------------------------------------------------------ live stage */
 html.dashboard-system .vl-stage-wrap {
   display: flex;
+  flex: 1;
+  min-height: 0;
+  align-items: center;
   justify-content: center;
   background: #0b1226;
 }
 
 html.dashboard-system .vl-stage {
   position: relative;
-  width: 100%;
-  max-width: 420px;
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+  max-height: 100%;
   aspect-ratio: 9 / 16;
-  max-height: calc(100vh - 190px);
   background: radial-gradient(circle at 50% 34%, #1f2638 0%, #0b0d13 82%);
   overflow: hidden;
 }
@@ -179,7 +190,7 @@ html.dashboard-system .vl-url {
 html.dashboard-system .vl-browser-frame {
   flex: 1;
   width: 100%;
-  min-height: 62vh;
+  min-height: 0;
   border: 0;
   background: #fff;
 }
@@ -659,4 +670,375 @@ html.dashboard-system .vl-embed-fallback p {
 
 html.dashboard-system .vl-embed-fallback .system-button {
   margin-top: 8px;
+}
+
+/* ======================================================= compact workspace
+ * Tabs + dense grids keep the configuration page inside one screen instead of a
+ * three-screen scroll: operations first, settings second, pacing/session third.
+ */
+
+html.dashboard-system .vl-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0 0 var(--sys-gap);
+}
+
+html.dashboard-system .vl-toolbar-row .vl-tabs {
+  margin: 0;
+}
+
+html.dashboard-system .vl-toolbar-row .vl-mode-switch {
+  margin: 0;
+  min-width: 270px;
+}
+
+html.dashboard-system .vl-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  margin: 0 0 var(--sys-gap);
+  background: #e7eaf1;
+  border-radius: 10px;
+  max-width: 640px;
+}
+
+html.dashboard-system .vl-tabs button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sys-sub);
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+html.dashboard-system .vl-tabs button .sys-icon {
+  width: 17px;
+  height: 17px;
+}
+
+html.dashboard-system .vl-tabs button.is-active {
+  background: #fff;
+  color: var(--system-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(19, 26, 46, 0.14);
+}
+
+html.dashboard-system .vl-tab-panel {
+  display: none;
+}
+
+html.dashboard-system .vl-tab-panel.is-active {
+  display: block;
+}
+
+html.dashboard-system .vl-op-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  gap: var(--sys-gap);
+  align-items: start;
+}
+
+html.dashboard-system .vl-panel-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+html.dashboard-system .vl-panel-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 8px;
+  background: #eef2ff;
+  color: var(--system-blue);
+}
+
+html.dashboard-system .vl-panel-icon .sys-icon {
+  width: 17px;
+  height: 17px;
+}
+
+html.dashboard-system .vl-kpi-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+html.dashboard-system .vl-kpi-label .sys-icon {
+  width: 15px;
+  height: 15px;
+  color: var(--system-blue);
+}
+
+html.dashboard-system .vl-kpis strong {
+  font-size: 22px;
+}
+
+html.dashboard-system .vl-kpis strong.vl-kpi-text {
+  font-size: 19px;
+  font-weight: 600;
+}
+
+/* dense facts: two columns, single-line values with a tooltip */
+html.dashboard-system .vl-facts-compact {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 22px;
+}
+
+html.dashboard-system .vl-facts-compact > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0;
+}
+
+html.dashboard-system .vl-facts-compact dt {
+  font-size: 13px;
+}
+
+html.dashboard-system .vl-facts-compact dd {
+  font-size: 14px;
+  max-width: 64%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* settings: two panels side by side, three fields per row */
+html.dashboard-system .vl-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sys-gap);
+  align-items: start;
+}
+
+html.dashboard-system .vl-settings-grid > .system-panel {
+  margin-bottom: 0;
+}
+
+html.dashboard-system .vl-field-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 14px;
+}
+
+html.dashboard-system .vl-field-grid .system-field {
+  margin-bottom: 10px;
+}
+
+html.dashboard-system .vl-field-grid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+html.dashboard-system .vl-advanced {
+  margin-top: 4px;
+  border-top: 1px solid var(--system-border);
+  padding-top: 10px;
+}
+
+html.dashboard-system .vl-advanced > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--sys-sub);
+}
+
+html.dashboard-system .vl-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+html.dashboard-system .vl-advanced > summary .sys-icon {
+  width: 16px;
+  height: 16px;
+  transition: transform 140ms ease;
+}
+
+html.dashboard-system .vl-advanced[open] > summary .sys-icon {
+  transform: rotate(90deg);
+}
+
+/* sticky save bar shared by both settings tabs */
+html.dashboard-system .vl-savebar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: var(--sys-gap);
+  padding: 10px 14px;
+  background: #fff;
+  border: 1px solid var(--system-border);
+  border-radius: 10px;
+  box-shadow: 0 10px 30px -18px rgba(14, 27, 46, 0.35);
+}
+
+html.dashboard-system .vl-savebar.vl-hidden {
+  display: none;
+}
+
+/* session JSON collapsed */
+html.dashboard-system details.vl-details {
+  border: 0;
+}
+
+html.dashboard-system details.vl-details > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+html.dashboard-system details.vl-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+html.dashboard-system details.vl-details > summary .vl-chevron {
+  transition: transform 140ms ease;
+}
+
+html.dashboard-system details.vl-details[open] > summary .vl-chevron {
+  transform: rotate(90deg);
+}
+
+/* one-line horizontal chip rows */
+html.dashboard-system .vl-chip-row,
+html.dashboard-system .vl-route-grid {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
+}
+
+html.dashboard-system .vl-chip,
+html.dashboard-system .vl-route-btn {
+  flex: 0 0 auto;
+}
+
+/* compact expression tiles (3 per row) */
+html.dashboard-system .vl-expr-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+html.dashboard-system .vl-expr {
+  padding: 9px 10px;
+  gap: 8px;
+}
+
+html.dashboard-system .vl-expr .vl-expr-title {
+  font-size: 14px;
+}
+
+html.dashboard-system .vl-expr .vl-expr-sub {
+  font-size: 12px;
+}
+
+/* live stage polish + clamped subtitle (never grows to the bottom) */
+html.dashboard-system .vl-stage {
+  box-shadow: inset 0 0 90px rgba(0, 0, 0, 0.55);
+}
+
+html.dashboard-system .vl-subtitle {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13.5px;
+  max-height: 4.35em;
+}
+
+html.dashboard-system .vl-stage-bottom {
+  padding-top: 34px;
+}
+
+html.dashboard-system .vl-embed-fallback {
+  flex: 1;
+  min-height: 260px;
+  padding: 26px;
+}
+
+html.dashboard-system .vl-embed-fallback .sys-icon {
+  width: 36px;
+  height: 36px;
+}
+
+html.dashboard-system .vl-embed-fallback h3 {
+  font-size: 17px;
+}
+
+html.dashboard-system .vl-embed-fallback p {
+  font-size: 14px;
+  max-width: 420px;
+}
+
+/* responsive: tabs and dense grids collapse gracefully */
+@media (max-width: 1180px) {
+  html.dashboard-system .vl-op-grid,
+  html.dashboard-system .vl-settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 900px) {
+  html.dashboard-system .vl-field-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  html.dashboard-system .vl-facts-compact {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 620px) {
+  html.dashboard-system .vl-tabs {
+    max-width: none;
+  }
+
+  html.dashboard-system .vl-tabs button span {
+    display: none;
+  }
+
+  html.dashboard-system .vl-field-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ------------------------------------------------- final density tuning */
+html.dashboard-system .content-body {
+  padding-bottom: 24px !important;
+}
+
+html.dashboard-system .vl-savebar {
+  margin-top: 12px;
+  padding: 8px 14px;
+}
+
+html.dashboard-system .vl-tab-panel[data-tab="ritmo"] .system-panel {
+  margin-bottom: 12px;
+}
+
+html.dashboard-system .vl-tab-panel[data-tab="ritmo"] .system-panel:last-of-type {
+  margin-bottom: 0;
 }

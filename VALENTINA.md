@@ -216,8 +216,11 @@ same form/badge language as the billing system the audience sees. It is split in
 
 - **Live studio** (`/`): only the 3D presenter and the demo browser the audience sees. It shows the current expression,
   scene, route, live subtitle and operating mode; no controls.
-- **Configuration** (`/config`): everything else — expression presets, chat simulator, **Inteligencia del Agente**
-  telemetry, session stats, on-screen module commands and the runtime settings form.
+- **Configuration** (`/config`): everything else, organised in three tabs so it fits one screen instead of a long
+  scroll — **Operación** (KPIs, agent telemetry, expression presets, collapsible chat simulator), **Cerebro y voz**
+  (provider/model/reasoning, Deepgram voice, credentials) and **Ritmo y sesión** (adaptive pacing, limits, collapsible
+  module commands and the last DirectorCue). The live subtitle is clamped to three lines and the agent values are
+  single-line with tooltips.
 
 The live browser panel embeds the demo portal only when it allows framing. The billing portal answers
 `X-Frame-Options: SAMEORIGIN`, so the page probes the headers through `GET /api/demo` and shows a clean fallback

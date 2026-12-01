@@ -29,9 +29,34 @@ const FIELD_IDS = {
   token_budget_hour: 'cfg-token-budget',
 };
 
+const TAB_HASHES = {
+  '#agent': 'operacion',
+  '#expressions': 'operacion',
+  '#chat': 'operacion',
+  '#module': 'ritmo',
+  '#brain': 'cerebro',
+  '#voice': 'cerebro',
+  '#credentials': 'cerebro',
+  '#pacing': 'ritmo',
+  '#session': 'ritmo',
+};
+
 const statusEl = document.getElementById('cfg-status');
 const errorsEl = document.getElementById('cfg-errors');
 const agentRows = document.getElementById('agent-rows');
+const agentRowsMore = document.getElementById('agent-rows-more');
+const PRIMARY_AGENT_ROWS = [
+  'intent',
+  'topic',
+  'action',
+  'expression',
+  'memory',
+  'next',
+  'latency',
+  'provider',
+  'state',
+  'silence',
+];
 const voiceSpec = document.getElementById('voice-spec');
 const directorJson = document.getElementById('director-json');
 const providerDot = document.getElementById('provider-dot');
@@ -43,6 +68,30 @@ let currentConfig = null;
 let lastTelemetry = null;
 let lastTelemetryAt = 0;
 let activeMode = 'automatic';
+const savebar = document.getElementById('config-savebar');
+
+function activateTab(tab, focusHash) {
+  document.querySelectorAll('.vl-tab').forEach((button) => {
+    button.classList.toggle('is-active', button.dataset.tab === tab);
+  });
+  document.querySelectorAll('.vl-tab-panel').forEach((panel) => {
+    panel.classList.toggle('is-active', panel.dataset.tab === tab);
+  });
+  if (savebar) savebar.classList.toggle('vl-hidden', tab === 'operacion');
+  if (focusHash) {
+    const target = document.querySelector(focusHash);
+    if (target) target.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+}
+
+document.querySelectorAll('.vl-tab').forEach((button) => {
+  button.addEventListener('click', () => activateTab(button.dataset.tab));
+});
+
+window.addEventListener('hashchange', () => {
+  const tab = TAB_HASHES[window.location.hash];
+  if (tab) activateTab(tab, window.location.hash);
+});
 
 async function request(path, options) {
   const response = await fetch(path, options);
@@ -257,20 +306,23 @@ function renderAgentPanel() {
   if (!agentRows) return;
   const elapsed = Date.now() - lastTelemetryAt;
   const remaining = Math.max(0, Number(lastTelemetry.next_evaluation_ms || 0) - elapsed);
-  agentRows.replaceChildren(
-    ...view.rows.map((row) => {
-      const item = document.createElement('div');
-      item.dataset.key = row.key;
-      const label = document.createElement('dt');
-      label.textContent = row.label;
-      const value = document.createElement('dd');
-      value.dataset.key = row.key;
-      value.className = row.tone ? 'is-' + row.tone : '';
-      value.textContent = row.key === 'next' ? 'en ' + Math.max(0, Math.ceil(remaining / 1000)) + ' s' : row.value;
-      item.append(label, value);
-      return item;
-    }),
-  );
+  const buildRow = (row) => {
+    const item = document.createElement('div');
+    item.dataset.key = row.key;
+    const label = document.createElement('dt');
+    label.textContent = row.label;
+    const value = document.createElement('dd');
+    value.dataset.key = row.key;
+    value.className = row.tone ? 'is-' + row.tone : '';
+    value.textContent = row.key === 'next' ? 'en ' + Math.max(0, Math.ceil(remaining / 1000)) + ' s' : row.value;
+    value.title = value.textContent;
+    item.append(label, value);
+    return item;
+  };
+  const primary = view.rows.filter((row) => PRIMARY_AGENT_ROWS.includes(row.key));
+  const secondary = view.rows.filter((row) => !PRIMARY_AGENT_ROWS.includes(row.key));
+  agentRows.replaceChildren(...primary.map(buildRow));
+  if (agentRowsMore) agentRowsMore.replaceChildren(...secondary.map(buildRow));
   setBadge(document.getElementById('agent-provider-badge'), view.provider.tone, view.provider.label);
   if (lastTelemetry.live_elapsed_secs !== undefined) {
     document.getElementById('kpi-uptime').textContent = liveElapsedLabel(lastTelemetry);
@@ -443,4 +495,5 @@ document.getElementById('cfg-reset').addEventListener('click', resetConfig);
 document.getElementById('cfg-provider').addEventListener('change', renderModelHints);
 
 highlightExpression('carismatica');
+activateTab(TAB_HASHES[window.location.hash] || 'operacion');
 loadConfig();
