@@ -245,7 +245,7 @@ atomically to `.valentina/config.json` and applies it without restarting:
 
 | Group | Values |
 |---|---|
-| Brain | provider (`opencode`, `anthropic`, `ollama`, `rules`), model, reasoning effort (`auto`/`low`/`medium`/`high`) |
+| Brain | provider (`opencode`, `anthropic`, `ollama`, `rules`), model picked from the live catalog of that provider (with context size, "por defecto" and free-text ID), reasoning effort (`auto`/`low`/`medium`/`high`) |
 | Voice | Deepgram model, speed (0.5–1.5, default 0.8), expressivity (−2…2, default 0) |
 | Pacing | commercial cooldown, minimum/maximum silence, consecutive-intervention cap, hold after a silence |
 | Limits | LLM calls per minute, hourly token budget |
@@ -271,6 +271,7 @@ only to pick up a new binary/build, not to apply settings.
 | POST | `/api/config` | Partial runtime update (validated + persisted); `{"reset": true}` returns to the environment defaults |
 | POST | `/api/route` | Operator forces an authorized demo route (same whitelist as the model) |
 | GET | `/api/demo` | Demo portal URL and whether it can be embedded (`X-Frame-Options`/`CSP` probe) |
+| GET | `/api/models?provider=…` | Live model catalog of a provider (OpenCode 34 models, Anthropic, Ollama), cached 2 min |
 
 ### SSE events
 

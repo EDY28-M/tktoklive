@@ -592,7 +592,7 @@ export class ValentinaAvatarStage {
       const speakBob = this.isSpeaking ? Math.sin(tSec * 6.5) * 0.015 : 0.0;
       const idleSway = Math.sin(tSec * 0.9) * 0.014;
       const gx = preset.headTarget.x * 0.45 + speakBob;
-      const gy = preset.headTarget.y * 0.45 + (this.currentGaze === 'screen' ? -0.09 : idleSway);
+      const gy = preset.headTarget.y * 0.45 + (this.currentGaze === 'screen' ? 0.09 : idleSway);
       const gz = preset.headTarget.z * 0.35 + Math.cos(tSec * 0.7) * 0.010;
 
       this.headGroup.rotation.x += (gx - this.headGroup.rotation.x) * slowDamp;

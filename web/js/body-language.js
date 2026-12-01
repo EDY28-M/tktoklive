@@ -39,8 +39,9 @@ const POSES = {
   shrug:     { left: [[0.40, -0.82, 0.27], [0.54, -0.13, 0.80], [-0.25, 0.92, 0.30]], flex: [-0.15, -0.15] },
   wave:      { left: [[0.68, -0.64, 0.26], [0.29, 0.93, 0.18], [0.05, 0.15, 1.0]],
                right: [[-0.25, -0.96, 0.01], [-0.08, -0.97, 0.18], null], wave: 'left' },
-  pointScreen: { left: [[0.27, -0.96, 0.03], [0.10, -0.97, 0.20], null],
-                 right: [[-0.48, -0.80, 0.27], [-0.91, -0.23, 0.35], [0.45, 0.55, 0.70]], flex: [-0.05, -0.10] },
+  // Her LEFT arm (viewer's right) points at the demo screen; the right arm rests.
+  pointScreen: { left: [[0.48, -0.80, 0.27], [0.91, -0.23, 0.35], [-0.45, 0.55, 0.70]],
+                 right: [[-0.27, -0.96, 0.03], [-0.10, -0.97, 0.20], null], flex: [-0.10, -0.05] },
 };
 // Expression presets (avatar-stage.js `arms`) -> pose
 const PRESET_POSE = {
@@ -57,9 +58,10 @@ const TALK_POOL = [['explain', 3], ['explainR', 3], ['explainL', 2], ['handsFron
 
 // Screen direction, eye movement and the pointing arm must agree in the character's frame.
 export const GAZE_TARGETS = {
+  // The demo screen sits in the right half of the frame (+X = her left = viewer's right); the chat feed on the other side.
   camera: { yaw: 0, pitch: 0, eyesX: 0, eyesY: 0 },
-  screen: { yaw: -0.44, pitch: 0.06, eyesX: -0.12, eyesY: -0.06 },
-  chat_feed: { yaw: 0.31, pitch: 0.07, eyesX: 0.11, eyesY: -0.08 },
+  screen: { yaw: 0.44, pitch: 0.06, eyesX: 0.12, eyesY: -0.06 },
+  chat_feed: { yaw: -0.31, pitch: 0.07, eyesX: -0.11, eyesY: -0.08 },
   thoughtful_up_right: { yaw: -0.19, pitch: -0.10, eyesX: -0.08, eyesY: 0.09 },
 };
 
@@ -266,7 +268,7 @@ export class BodyLanguage {
 
     // Eyes lead, then head, then torso; all turn to the same side.
     const pointing = ctx.gaze === 'screen' || this.pose === 'pointScreen';
-    const yawGoal = (pointing ? -0.25 : gaze.yaw * 0.35) + Math.sin(t * 0.23) * 0.035;
+    const yawGoal = (pointing ? 0.25 : gaze.yaw * 0.35) + Math.sin(t * 0.23) * 0.035;
     this.bodyYaw += (yawGoal * motion - this.bodyYaw) * k(2.4);
     const breath = Math.sin(t * 1.9) * motion;
     const turnBone = this.b.hips || this.b.spine || this.b.chest;

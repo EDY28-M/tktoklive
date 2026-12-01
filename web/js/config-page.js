@@ -3,10 +3,11 @@
 
 import { buildAgentView, liveElapsedLabel } from '/js/agent-panel.js';
 import {
+  buildModelOptions,
   formatBrain,
   formatVoice,
+  modelCatalogHint,
   parseSettingsForm,
-  providerDefaultModel,
   providerOptions,
   secretChips,
   settingsFormValues,
@@ -65,6 +66,7 @@ const providerState = document.getElementById('provider-state');
 const sessionRoute = document.getElementById('session-route');
 
 let currentConfig = null;
+let modelCatalog = null;
 let lastTelemetry = null;
 let lastTelemetryAt = 0;
 let activeMode = 'automatic';
@@ -143,44 +145,77 @@ function renderProviderSelect() {
   }
 }
 
-function renderModelHints() {
-  const modelInput = document.getElementById('cfg-model');
-  const datalist = document.getElementById('cfg-model-options');
-  const options = providerOptions(currentConfig || {});
-  datalist.replaceChildren(
-    ...options
-      .filter((option) => option.defaultModel)
-      .map((option) => {
-        const element = document.createElement('option');
-        element.value = option.defaultModel;
-        element.label = option.value;
-        return element;
-      }),
+function applyModelSelection(selected) {
+  const select = document.getElementById('cfg-model');
+  const custom = document.getElementById('cfg-model-custom');
+  const hint = document.getElementById('cfg-model-hint');
+  if (!select) return;
+  const view = buildModelOptions(modelCatalog, selected);
+  select.replaceChildren(
+    ...view.options.map((option) => {
+      const element = document.createElement('option');
+      element.value = option.value;
+      element.textContent = option.label;
+      return element;
+    }),
   );
-  const selected = document.getElementById('cfg-provider').value;
-  const defaultModel = providerDefaultModel(currentConfig || {}, selected);
-  modelInput.placeholder = defaultModel ? 'por defecto: ' + defaultModel : 'modelo del proveedor';
+  select.value = view.selectValue;
+  if (custom) {
+    custom.hidden = view.selectValue !== '__custom__';
+    custom.value = view.customValue;
+  }
+  if (hint) hint.textContent = modelCatalogHint(modelCatalog);
+}
+
+async function loadModels(provider, selected) {
+  const select = document.getElementById('cfg-model');
+  if (select) {
+    select.disabled = true;
+    select.replaceChildren(new Option('Cargando modelos…', ''));
+  }
+  const response = await request('/api/models?provider=' + encodeURIComponent(provider || 'opencode'));
+  modelCatalog = response.ok
+    ? response.body
+    : { provider, models: [], default_model: '', error: 'no se pudieron cargar los modelos' };
+  if (select) select.disabled = false;
+  applyModelSelection(selected);
+}
+
+function setupModelField() {
+  const select = document.getElementById('cfg-model');
+  const custom = document.getElementById('cfg-model-custom');
+  if (!select || !custom) return;
+  select.addEventListener('change', () => {
+    custom.hidden = select.value !== '__custom__';
+    if (custom.hidden) custom.value = '';
+    else custom.focus();
+  });
 }
 
 function fillForm() {
   if (!currentConfig) return;
   const values = settingsFormValues(currentConfig);
   for (const [field, id] of Object.entries(FIELD_IDS)) {
+    if (field === 'model') continue;
     const element = document.getElementById(id);
     if (!element) continue;
     const value = values[field];
     element.value = value === null || value === undefined ? '' : String(value);
   }
   renderProviderSelect();
-  renderModelHints();
+  applyModelSelection(values.model);
 }
 
 function readForm() {
   const values = {};
   for (const [field, id] of Object.entries(FIELD_IDS)) {
+    if (field === 'model') continue;
     const element = document.getElementById(id);
     values[field] = element ? element.value : '';
   }
+  const select = document.getElementById('cfg-model');
+  const custom = document.getElementById('cfg-model-custom');
+  values.model = select && select.value === '__custom__' ? (custom ? custom.value : '') : (select ? select.value : '');
   return values;
 }
 
@@ -249,6 +284,9 @@ async function loadConfig() {
     return;
   }
   currentConfig = body;
+  const values = settingsFormValues(currentConfig);
+  renderProviderSelect();
+  await loadModels(values.provider, values.model);
   fillForm();
   renderSecrets();
   renderEffective();
@@ -276,6 +314,8 @@ async function submitConfig(event) {
   }
   clearFieldErrors();
   currentConfig = response.body.config || currentConfig;
+  const values = settingsFormValues(currentConfig);
+  await loadModels(values.provider, values.model);
   fillForm();
   renderSecrets();
   renderEffective();
@@ -293,6 +333,8 @@ async function resetConfig() {
     return;
   }
   currentConfig = response.body.config || currentConfig;
+  const values = settingsFormValues(currentConfig);
+  await loadModels(values.provider, values.model);
   fillForm();
   renderSecrets();
   renderEffective();
@@ -492,7 +534,10 @@ document.querySelectorAll('.erp-nav-btn').forEach((button) => {
 document.getElementById('config-form').addEventListener('submit', submitConfig);
 document.getElementById('cfg-reload').addEventListener('click', loadConfig);
 document.getElementById('cfg-reset').addEventListener('click', resetConfig);
-document.getElementById('cfg-provider').addEventListener('change', renderModelHints);
+document.getElementById('cfg-provider').addEventListener('change', async () => {
+  await loadModels(document.getElementById('cfg-provider').value, '');
+});
+setupModelField();
 
 highlightExpression('carismatica');
 activateTab(TAB_HASHES[window.location.hash] || 'operacion');

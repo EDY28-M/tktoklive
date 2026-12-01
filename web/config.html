@@ -214,8 +214,9 @@
                     </div>
                     <div class="system-field" data-searchable>
                       <label for="cfg-model">Modelo</label>
-                      <input id="cfg-model" name="model" type="text" list="cfg-model-options" autocomplete="off" spellcheck="false">
-                      <datalist id="cfg-model-options"></datalist>
+                      <select class="system-select" id="cfg-model" name="model"></select>
+                      <input id="cfg-model-custom" type="text" placeholder="ID del modelo" autocomplete="off" spellcheck="false" hidden>
+                      <span class="system-field-hint" id="cfg-model-hint"></span>
                     </div>
                     <div class="system-field" data-searchable>
                       <label for="cfg-reasoning">Razonamiento</label>

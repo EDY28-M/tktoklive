@@ -329,6 +329,241 @@ impl LlmBackend {
     }
 }
 
+/// One model advertised by a provider (for the configuration page selector).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelInfo {
+    pub id: String,
+    pub name: String,
+    /// `chat`, `decision`, `embedding` (OpenCode); `chat` elsewhere.
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub context: Option<u64>,
+    #[serde(default)]
+    pub reasoning: Option<bool>,
+}
+
+/// Builds the backend of a specific provider (no fallback): used by the model catalog and the settings page.
+pub fn provider_backend(provider: &str, model: Option<&str>) -> Result<LlmBackend, String> {
+    let var = |key: &str| {
+        env::var(key)
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    };
+    match provider.trim().to_ascii_lowercase().as_str() {
+        "opencode" => {
+            let api_key =
+                var("OPENCODE_API_KEY").ok_or("OpenCode no tiene OPENCODE_API_KEY configurada")?;
+            Ok(LlmBackend::OpenAiCompatible {
+                base_url: var("OPENCODE_BASE_URL").unwrap_or_else(|| DEFAULT_OPENCODE_URL.into()),
+                api_key,
+                model: model
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or_else(|| {
+                        var("OPENCODE_MODEL").unwrap_or_else(|| DEFAULT_OPENCODE_MODEL.into())
+                    }),
+                session: format!(
+                    "valentina-live-{}-{}",
+                    std::process::id(),
+                    chrono_like_now()
+                ),
+            })
+        }
+        "anthropic" => {
+            let api_key = var("ANTHROPIC_API_KEY")
+                .ok_or("Anthropic no tiene ANTHROPIC_API_KEY configurada")?;
+            Ok(LlmBackend::Anthropic {
+                api_key,
+                model: model
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or_else(|| {
+                        var("LLM_MODEL").unwrap_or_else(|| DEFAULT_ANTHROPIC_MODEL.into())
+                    }),
+            })
+        }
+        "ollama" => Ok(LlmBackend::Ollama {
+            base_url: var("OLLAMA_URL").unwrap_or_else(|| DEFAULT_OLLAMA_URL.into()),
+            model: model
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| {
+                    var("OLLAMA_MODEL").unwrap_or_else(|| DEFAULT_OLLAMA_MODEL.into())
+                }),
+        }),
+        "rules" => Err("rules no usa modelos".to_string()),
+        other => Err(format!("proveedor no válido: {other}")),
+    }
+}
+
+/// Parses the OpenAI-compatible `GET /models` payload (OpenCode Go and friends).
+pub fn parse_openai_models(body: &str) -> Result<Vec<ModelInfo>, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(body).map_err(|error| format!("respuesta inválida: {error}"))?;
+    let data = value["data"]
+        .as_array()
+        .ok_or("la respuesta no contiene la lista de modelos")?;
+    Ok(data
+        .iter()
+        .filter_map(|model| {
+            let id = model["id"].as_str()?.trim();
+            if id.is_empty() {
+                return None;
+            }
+            Some(ModelInfo {
+                id: id.to_string(),
+                name: model["name"]
+                    .as_str()
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or(id)
+                    .to_string(),
+                kind: model["type"].as_str().unwrap_or("chat").to_string(),
+                context: model["limit"]["context"]
+                    .as_u64()
+                    .or_else(|| model["context_length"].as_u64()),
+                reasoning: model["capabilities"]["reasoning"]["supported"].as_bool(),
+            })
+        })
+        .collect())
+}
+
+/// Parses the Anthropic `GET /v1/models` payload.
+pub fn parse_anthropic_models(body: &str) -> Result<Vec<ModelInfo>, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(body).map_err(|error| format!("respuesta inválida: {error}"))?;
+    let data = value["data"]
+        .as_array()
+        .ok_or("la respuesta no contiene la lista de modelos")?;
+    Ok(data
+        .iter()
+        .filter_map(|model| {
+            let id = model["id"].as_str()?.trim();
+            if id.is_empty() {
+                return None;
+            }
+            Some(ModelInfo {
+                id: id.to_string(),
+                name: model["display_name"].as_str().unwrap_or(id).to_string(),
+                kind: "chat".to_string(),
+                context: None,
+                reasoning: None,
+            })
+        })
+        .collect())
+}
+
+/// Parses the Ollama `GET /api/tags` payload.
+pub fn parse_ollama_models(body: &str) -> Result<Vec<ModelInfo>, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(body).map_err(|error| format!("respuesta inválida: {error}"))?;
+    let data = value["models"]
+        .as_array()
+        .ok_or("la respuesta no contiene la lista de modelos")?;
+    Ok(data
+        .iter()
+        .filter_map(|model| {
+            let id = model["name"].as_str()?.trim();
+            if id.is_empty() {
+                return None;
+            }
+            Some(ModelInfo {
+                id: id.to_string(),
+                name: model["details"]["parameter_size"]
+                    .as_str()
+                    .map(|size| format!("{id} ({size})"))
+                    .unwrap_or_else(|| id.to_string()),
+                kind: "chat".to_string(),
+                context: None,
+                reasoning: None,
+            })
+        })
+        .collect())
+}
+
+/// Fetches the model catalog of a provider (remote list endpoint, short timeout).
+pub async fn list_models(backend: &LlmBackend) -> Result<Vec<ModelInfo>, String> {
+    let (url, headers) = match backend {
+        LlmBackend::OpenAiCompatible {
+            base_url,
+            api_key,
+            session,
+            ..
+        } => (
+            format!("{}/models", base_url.trim_end_matches('/')),
+            vec![
+                format!("Authorization: Bearer {api_key}"),
+                "Accept: application/json".to_string(),
+                format!("x-opencode-session: {session}"),
+            ],
+        ),
+        LlmBackend::Anthropic { api_key, .. } => (
+            format!("{ANTHROPIC_URL}/models?limit=100"),
+            vec![
+                format!("x-api-key: {api_key}"),
+                format!("anthropic-version: {ANTHROPIC_VERSION}"),
+                "Accept: application/json".to_string(),
+            ],
+        ),
+        LlmBackend::Ollama { base_url, .. } => (
+            format!("{}/api/tags", base_url.trim_end_matches('/')),
+            vec!["Accept: application/json".to_string()],
+        ),
+    };
+    let body = curl_get_json(&url, &headers, Duration::from_secs(10)).await?;
+    match backend {
+        LlmBackend::OpenAiCompatible { .. } => parse_openai_models(&body),
+        LlmBackend::Anthropic { .. } => parse_anthropic_models(&body),
+        LlmBackend::Ollama { .. } => parse_ollama_models(&body),
+    }
+}
+
+/// Runs `curl` for a GET request with its configuration piped on stdin (keys never in the process list).
+async fn curl_get_json(
+    url: &str,
+    headers: &[String],
+    max_time: Duration,
+) -> Result<String, String> {
+    let mut config = format!("url = {}\nrequest = \"GET\"\n", curl_quote(url));
+    for header in headers {
+        config.push_str(&format!("header = {}\n", curl_quote(header)));
+    }
+    let mut child = Command::new("curl")
+        .args([
+            "-sS",
+            "--fail-with-body",
+            "--max-time",
+            &format!("{:.0}", max_time.as_secs_f64().max(1.0)),
+            "--config",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| format!("failed to spawn curl: {error}"))?;
+    let mut stdin = child.stdin.take().ok_or("curl stdin unavailable")?;
+    stdin
+        .write_all(config.as_bytes())
+        .await
+        .map_err(|error| format!("curl config write failed: {error}"))?;
+    drop(stdin);
+    let output = child
+        .wait_with_output()
+        .await
+        .map_err(|error| format!("curl wait failed: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "{} {}",
+            String::from_utf8_lossy(&output.stderr).trim(),
+            String::from_utf8_lossy(&output.stdout).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
 /// Seconds since the Unix epoch (enough to make the session id unique per run).
 fn chrono_like_now() -> u64 {
     std::time::SystemTime::now()
@@ -935,6 +1170,50 @@ mod tests {
         assert!(json.get("reasoning_effort").is_none());
         assert_eq!(json["options"]["num_ctx"], 8_192);
         assert_eq!(json["options"]["num_predict"], 1_100);
+    }
+
+    #[test]
+    fn parses_the_opencode_model_catalog() {
+        let body = r#"{"object":"list","data":[
+            {"id":"deepseek-v4.1-flash","type":"chat","name":"DeepSeek V4.1 Flash 1017","limit":{"context":1000000},"capabilities":{"reasoning":{"supported":true}}},
+            {"id":"deepseek-v4-pro","type":"chat","name":"DeepSeek V4 Pro","limit":{"context":1000000}},
+            {"id":"text-embedding-3-small","type":"embedding","name":"text-embedding-3-small"}
+        ]}"#;
+        let models = parse_openai_models(body).expect("catalog");
+        assert_eq!(models.len(), 3);
+        assert_eq!(models[0].id, "deepseek-v4.1-flash");
+        assert_eq!(models[0].name, "DeepSeek V4.1 Flash 1017");
+        assert_eq!(models[0].kind, "chat");
+        assert_eq!(models[0].context, Some(1_000_000));
+        assert_eq!(models[0].reasoning, Some(true));
+        assert_eq!(models[2].kind, "embedding");
+        // missing/invalid payloads fail with a human-readable error
+        assert!(parse_openai_models("not json").is_err());
+        assert!(parse_openai_models(r#"{"object":"list"}"#).is_err());
+    }
+
+    #[test]
+    fn parses_anthropic_and_ollama_catalogs() {
+        let anthropic = r#"{"data":[{"type":"model","id":"claude-opus-5-5","display_name":"Claude Opus 5.5"}]}"#;
+        let models = parse_anthropic_models(anthropic).expect("anthropic");
+        assert_eq!(models[0].id, "claude-opus-5-5");
+        assert_eq!(models[0].name, "Claude Opus 5.5");
+
+        let ollama = r#"{"models":[{"name":"qwen2.5:7b","details":{"parameter_size":"7B"}},{"name":"llama3.1:8b"}]}"#;
+        let models = parse_ollama_models(ollama).expect("ollama");
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "qwen2.5:7b");
+        assert_eq!(models[0].name, "qwen2.5:7b (7B)");
+        assert_eq!(models[1].name, "llama3.1:8b");
+    }
+
+    #[test]
+    fn provider_backend_requires_credentials_but_never_falls_back_silently() {
+        // rules never has a model backend
+        assert!(provider_backend("rules", None).is_err());
+        assert!(provider_backend("skynet", None).is_err());
+        // ollama is always addressable locally
+        assert!(provider_backend("ollama", Some("qwen2.5:7b")).is_ok());
     }
 
     #[test]

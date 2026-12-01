@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  buildModelOptions,
   formatBrain,
+  formatModelContext,
   formatVoice,
+  modelCatalogHint,
   parseSettingsForm,
   providerDefaultModel,
   providerOptions,
@@ -120,4 +123,38 @@ test('formats the voice, the brain and the credential chips', () => {
   );
   assert.equal(formatVoice(null), '—');
   assert.equal(formatBrain(null), '—');
+});
+
+test('builds the model selector from the provider catalog', () => {
+  const catalog = {
+    provider: 'opencode',
+    default_model: 'deepseek-v4.1-flash',
+    models: [
+      { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash 1017', kind: 'chat', context: 1000000 },
+      { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', kind: 'chat', context: 1000000 },
+      { id: 'text-embedding-3-small', name: 'text-embedding-3-small', kind: 'embedding' },
+    ],
+  };
+  const view = buildModelOptions(catalog, 'deepseek-v4-pro');
+  assert.equal(view.selectValue, 'deepseek-v4-pro');
+  assert.equal(view.customValue, '');
+  const values = view.options.map((option) => option.value);
+  assert.deepEqual(values, ['', 'deepseek-v4.1-flash', 'deepseek-v4-pro', '__custom__']);
+  assert.match(view.options[1].label, /DeepSeek V4\.1 Flash 1017 · 1M ctx/);
+
+  const defaultView = buildModelOptions(catalog, '');
+  assert.equal(defaultView.selectValue, '');
+  assert.match(defaultView.options[0].label, /Por defecto \(deepseek-v4\.1-flash\)/);
+
+  const custom = buildModelOptions(catalog, 'mi-modelo-propio');
+  assert.equal(custom.selectValue, '__custom__');
+  assert.equal(custom.customValue, 'mi-modelo-propio');
+
+  assert.equal(formatModelContext(1048576), '1M ctx');
+  assert.equal(formatModelContext(262144), '262k ctx');
+  assert.equal(formatModelContext(64000), '64k ctx');
+  assert.equal(formatModelContext(undefined), '');
+  assert.equal(modelCatalogHint(catalog), '2 modelos disponibles');
+  assert.equal(modelCatalogHint({ error: 'sin clave' }), 'sin clave');
+  assert.equal(modelCatalogHint({ models: [] }), 'sin modelos disponibles');
 });

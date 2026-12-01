@@ -166,6 +166,46 @@ export function formatVoice(config) {
   return [voice.model || '—', speed + 'x', 'Exp ' + expressivity].join(' · ');
 }
 
+/// Compact context size label used in the model dropdown ("1M ctx", "262k ctx").
+export function formatModelContext(context) {
+  const value = Number(context);
+  if (!Number.isFinite(value) || value <= 0) return '';
+  if (value >= 1000000) {
+    const millions = (value / 1000000).toFixed(1).replace(/\.0$/, '');
+    return millions + 'M ctx';
+  }
+  if (value >= 1000) return Math.round(value / 1000) + 'k ctx';
+  return value + ' ctx';
+}
+
+/// Builds the options of the model selector from the provider catalog, keeping a selected custom id editable.
+export function buildModelOptions(catalog, selected) {
+  const source = catalog || {};
+  const models = (Array.isArray(source.models) ? source.models : []).filter(
+    (model) => !model.kind || model.kind === 'chat',
+  );
+  const defaultId = source.default_model || '';
+  const options = [
+    { value: '', label: defaultId ? 'Por defecto (' + defaultId + ')' : 'Por defecto del proveedor' },
+  ];
+  for (const model of models) {
+    const context = formatModelContext(model.context);
+    options.push({ value: model.id, label: (model.name || model.id) + (context ? ' · ' + context : '') });
+  }
+  options.push({ value: '__custom__', label: 'Otro modelo (escribir ID)…' });
+  if (!selected) return { options, selectValue: '', customValue: '' };
+  if (models.some((model) => model.id === selected)) return { options, selectValue: selected, customValue: '' };
+  return { options, selectValue: '__custom__', customValue: selected };
+}
+
+/// One-line status for the model field (count of models or the provider error).
+export function modelCatalogHint(catalog) {
+  if (!catalog) return '';
+  if (catalog.error) return catalog.error;
+  const count = (catalog.models || []).filter((model) => !model.kind || model.kind === 'chat').length;
+  return count ? count + ' modelos disponibles' : 'sin modelos disponibles';
+}
+
 /// "opencode/deepseek-v4.1-flash · listo · razonamiento auto"
 export function formatBrain(config) {
   if (!config || !config.effective) return '—';

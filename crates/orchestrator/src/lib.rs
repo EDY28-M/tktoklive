@@ -162,6 +162,8 @@ pub struct AppState {
     pub reasoning: Option<ReasoningEffort>,
     /// Demo route currently requested by the show (agent decision or operator).
     pub demo_route: String,
+    /// Short-lived cache of the provider model catalogs (configuration page).
+    pub models_cache: std::collections::HashMap<String, (Instant, serde_json::Value)>,
 }
 
 impl AppState {
@@ -222,6 +224,19 @@ fn flux_config_from_env() -> DeepgramFluxConfig {
         config.ws_endpoint = endpoint;
     }
     config.sanitized()
+}
+
+/// Reads one query-string parameter from the raw request target.
+fn query_param(raw_target: &str, key: &str) -> Option<String> {
+    let query = raw_target.split_once('?')?.1;
+    query.split('&').find_map(|pair| {
+        let (name, value) = pair.split_once('=')?;
+        if name != key {
+            return None;
+        }
+        let decoded = value.replace('+', " ");
+        Some(decoded.replace("%20", " "))
+    })
 }
 
 /// Demo billing-system base URL used by the live browser panel and the operator links.
@@ -1304,6 +1319,79 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
             let body = serde_json::to_vec(&guard.agent.memory_summary()).unwrap_or_default();
             write_response(&mut stream, "200 OK", "application/json", &body).await;
         }
+        ("GET", "/api/models") => {
+            let requested = query_param(raw_target, "provider");
+            let (provider, default_model) = {
+                let guard = state.lock().await;
+                let current = guard
+                    .llm
+                    .as_ref()
+                    .map(LlmBackend::label)
+                    .unwrap_or_else(|| "rules".to_string());
+                let active = provider_key(&current).to_string();
+                let provider = requested
+                    .clone()
+                    .filter(|value| {
+                        matches!(
+                            value.as_str(),
+                            "opencode" | "anthropic" | "ollama" | "rules"
+                        )
+                    })
+                    .or_else(|| guard.settings.provider.clone())
+                    .unwrap_or(active);
+                let default_model = LlmBackend::provider_models()
+                    .into_iter()
+                    .find(|(name, _)| *name == provider)
+                    .map(|(_, model)| model)
+                    .unwrap_or_default();
+                (provider, default_model)
+            };
+            let cached = {
+                let guard = state.lock().await;
+                guard
+                    .models_cache
+                    .get(&provider)
+                    .filter(|(at, _)| at.elapsed() < Duration::from_secs(120))
+                    .map(|(_, value)| value.clone())
+            };
+            let payload = match cached {
+                Some(value) => value,
+                None => {
+                    let payload = match llm::provider_backend(&provider, None) {
+                        Err(error) => serde_json::json!({
+                            "provider": provider,
+                            "source": "unconfigured",
+                            "default_model": default_model,
+                            "models": [],
+                            "error": error,
+                        }),
+                        Ok(backend) => match llm::list_models(&backend).await {
+                            Ok(models) => serde_json::json!({
+                                "provider": provider,
+                                "source": "remote",
+                                "default_model": default_model,
+                                "models": models,
+                                "error": serde_json::Value::Null,
+                            }),
+                            Err(error) => serde_json::json!({
+                                "provider": provider,
+                                "source": "unavailable",
+                                "default_model": default_model,
+                                "models": [],
+                                "error": error,
+                            }),
+                        },
+                    };
+                    let mut guard = state.lock().await;
+                    guard
+                        .models_cache
+                        .insert(provider.clone(), (Instant::now(), payload.clone()));
+                    payload
+                }
+            };
+            let body = serde_json::to_vec(&payload).unwrap_or_default();
+            write_response(&mut stream, "200 OK", "application/json", &body).await;
+        }
         ("GET", "/api/demo") => {
             let body = serde_json::to_vec(&demo_embeddability().await).unwrap_or_default();
             write_response(&mut stream, "200 OK", "application/json", &body).await;
@@ -1789,6 +1877,7 @@ pub async fn run() {
         settings_path,
         reasoning,
         demo_route: "/dashboard".to_string(),
+        models_cache: std::collections::HashMap::new(),
     }));
 
     info!(
@@ -1946,6 +2035,7 @@ mod tests {
             settings_path: PathBuf::from(".valentina/config.json"),
             reasoning: None,
             demo_route: "/dashboard".to_string(),
+            models_cache: std::collections::HashMap::new(),
         };
         assert_eq!(
             state.next_sentence_boundary(now + Duration::from_millis(100)),

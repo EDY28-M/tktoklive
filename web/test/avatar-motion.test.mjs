@@ -90,7 +90,7 @@ test('real rig follows director poses; all four limb directions stay in the same
   settle(body, 61, 121, { ...baseCue, gaze: 'screen' });
   assert.equal(body.pose, 'pointScreen');
   body.b.head.updateWorldMatrix(true, false);
-  assert.ok(spanYaw(body.b.head) < -0.29, 'head faces the same side as the pointing arm');
+  assert.ok(spanYaw(body.b.head) > 0.29, 'head faces the demo screen (viewer\'s right), the same side as the pointing arm');
   for (const key of ['lArm', 'lFore', 'rArm', 'rFore']) {
     const actual = new Vector3(0, 1, 0).transformDirection(body.b[key].matrixWorld);
     const target = body.dirs[key].clone().applyQuaternion(body.chestDelta);
@@ -99,7 +99,7 @@ test('real rig follows director poses; all four limb directions stay in the same
 
   settle(body, 122, 182, { ...baseCue, gaze: 'chat_feed' });
   body.b.head.updateWorldMatrix(true, false);
-  assert.ok(spanYaw(body.b.head) > 0.15);
+  assert.ok(spanYaw(body.b.head) < -0.15);
   assert.notEqual(body.pose, 'pointScreen');
   settle(body, 183, 240, { ...baseCue, speaking: false });
   assert.equal(body.pose, 'relaxed');
@@ -113,7 +113,7 @@ test('missing forearm still allows a gentler explicit turn in reduced-motion mod
   settle(body, 0, 120, { ...baseCue, gaze: 'screen', reducedMotion: true });
   body.b.head.updateWorldMatrix(true, false);
   assert.equal(body.pose, 'pointScreen');
-  assert.ok(spanYaw(body.b.head) < -0.07 && spanYaw(body.b.head) > -0.2);
+  assert.ok(spanYaw(body.b.head) > 0.07 && spanYaw(body.b.head) < 0.2);
 });
 
 test('wrists inherit the elbow frame and stay within a small anatomical correction through interrupted poses', () => {
@@ -147,7 +147,7 @@ test('explanation presents the palm inward and up; screen gaze does not pin the 
   settle(body, 151, 330, screen);
   assert.notEqual(body.pose, 'pointScreen');
   body.b.head.updateWorldMatrix(true, false);
-  assert.ok(spanYaw(body.b.head) < -.29);
+  assert.ok(spanYaw(body.b.head) > .29);
 });
 
 test('new audio interrupts the old promise and stale playback errors do not stop it', async (t) => {
