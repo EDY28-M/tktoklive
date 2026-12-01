@@ -1,6 +1,6 @@
 # Mapa Verificado de Rutas y Selectores para Demostraciones en Vivo (Playwright)
 
-Todas las demostraciones de Playwright se ejecutan exclusivamente contra una instancia **DEMO** en el subdominio del tenant (por ejemplo, `http://net.localhost:8080` en entorno local o `https://demo.e.org.pe`).
+Todas las demostraciones de Playwright se ejecutan exclusivamente contra una instancia **DEMO** en el subdominio del tenant (por ejemplo, `http://net.localhost:8080` en entorno local o `https://net.facturador.sistemavirtual.online` alojada). Una instancia es DEMO cuando su modo de envío a SUNAT está configurado en demo (beta); el agente nunca cambia ese modo a producción.
 
 ## 1. Reglas de Seguridad de Ejecución (`DemoTools`)
 - Playwright **SOLO** puede navegar a rutas dentro de `DEMO_APP_BASE_URL`.

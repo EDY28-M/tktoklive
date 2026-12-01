@@ -1,0 +1,1112 @@
+{
+  "portal": "https://net.facturador.sistemavirtual.online",
+  "crawled_at": "2026-12-01T05:33:38.197Z",
+  "routes": [
+    {
+      "route": "/account",
+      "label": "Exportar formatos - Sis. Contable",
+      "section": "",
+      "group": "Contabilidad",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/account/format",
+      "label": "Exportar reporte",
+      "section": "",
+      "group": "Contabilidad",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/account/summary-report",
+      "label": "Reporte resumido - Ventas",
+      "section": "",
+      "group": "Contabilidad",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/advanced",
+      "label": "Avanzado",
+      "section": "",
+      "group": "Configuración",
+      "title": "",
+      "tabs": [
+        "Servicios",
+        "Contable",
+        "Comprobantes y POS",
+        "Finanzas",
+        "Mantenimiento"
+      ]
+    },
+    {
+      "route": "/brands",
+      "label": "Marcas",
+      "section": "",
+      "group": "Productos y servicios",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/bussiness_turns",
+      "label": "Giro de negocio",
+      "section": "",
+      "group": "Configuración",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/cash",
+      "label": "Caja chica POS",
+      "section": "",
+      "group": "POS",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/categories",
+      "label": "Categorías",
+      "section": "",
+      "group": "Productos y servicios",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/companies/create",
+      "label": "Mi empresa",
+      "section": "",
+      "group": "",
+      "title": "",
+      "tabs": [
+        "Datos generales",
+        "Imágenes",
+        "SUNAT y certificado",
+        "Credenciales API"
+      ]
+    },
+    {
+      "route": "/company_accounts/create",
+      "label": "Avanzado - Contable",
+      "section": "",
+      "group": "Configuración",
+      "title": "Cuentas contables (Ventas)",
+      "tabs": []
+    },
+    {
+      "route": "/configurations/pdf_guide_templates",
+      "label": "Guía de remisión",
+      "section": "",
+      "group": "Configuración",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/configurations/pdf_preprinted_templates",
+      "label": "Pre Impresos",
+      "section": "",
+      "group": "Configuración",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/configurations/pdf_templates",
+      "label": "PDF",
+      "section": "",
+      "group": "Configuración",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/contingencies",
+      "label": "Documentos de contingencia",
+      "section": "",
+      "group": "Ventas",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/contracts",
+      "label": "Listado",
+      "section": "",
+      "group": "Contratos",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/contracts/recurrent",
+      "label": "Facturación recurrente",
+      "section": "",
+      "group": "Contratos",
+      "title": "",
+      "tabs": [
+        "Pendientes",
+        "Historial"
+      ]
+    },
+    {
+      "route": "/cuenta/configuration",
+      "label": "Configuracion",
+      "section": "",
+      "group": "Mis pagos",
+      "title": "Tipo de Plan de la Empresa",
+      "tabs": []
+    },
+    {
+      "route": "/cuenta/payment_index",
+      "label": "Lista de Pagos",
+      "section": "",
+      "group": "Mis pagos",
+      "title": "Listado de Pagos",
+      "tabs": []
+    },
+    {
+      "route": "/dashboard",
+      "label": "Dashboard",
+      "section": "",
+      "group": "",
+      "title": "Buenas noches, Administrador.",
+      "tabs": []
+    },
+    {
+      "route": "/devolutions",
+      "label": "Devoluciones",
+      "section": "",
+      "group": "Inventario",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/dispatchers",
+      "label": "Transportistas",
+      "section": "",
+      "group": "Ordenes de pedido",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/dispatches",
+      "label": "Guías de remisión",
+      "section": "",
+      "group": "Comprobantes avanzados",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/documents",
+      "label": "Listado de comprobantes",
+      "section": "",
+      "group": "Ventas",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/documents/create",
+      "label": "Comprobante electrónico",
+      "section": "",
+      "group": "Ventas",
+      "title": "",
+      "tabs": [
+        "Información Adicional"
+      ]
+    },
+    {
+      "route": "/documents/not-sent",
+      "label": "Comprobantes no enviados",
+      "section": "",
+      "group": "Ventas",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/documents/regularize-shipping",
+      "label": "CPE pendientes de rectificación",
+      "section": "",
+      "group": "Ventas",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/drivers",
+      "label": "Conductores",
+      "section": "",
+      "group": "Ordenes de pedido",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/ecommerce",
+      "label": "Tienda virtual (vista cliente)",
+      "section": "",
+      "group": "Otros",
+      "title": "Adaptador de Audio Bluetooth 5.0 USB",
+      "tabs": []
+    },
+    {
+      "route": "/ecommerce/configuration",
+      "label": "Configuración",
+      "section": "",
+      "group": "Tienda virtual",
+      "title": "",
+      "tabs": [
+        "Contacto",
+        "Logo",
+        "Redes sociales",
+        "Pagos con tarjeta",
+        "Mensajes del producto"
+      ]
+    },
+    {
+      "route": "/establishments",
+      "label": "Establecimientos",
+      "section": "",
+      "group": "Usuarios, locales y series",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/expenses",
+      "label": "Gastos diversos",
+      "section": "",
+      "group": "Compras",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/finances/balance",
+      "label": "Balance",
+      "section": "",
+      "group": "Finanzas",
+      "title": "Balance",
+      "tabs": []
+    },
+    {
+      "route": "/finances/global-payments",
+      "label": "Pagos",
+      "section": "",
+      "group": "Finanzas",
+      "title": "Pagos",
+      "tabs": []
+    },
+    {
+      "route": "/finances/income",
+      "label": "Ingresos",
+      "section": "",
+      "group": "Finanzas",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/finances/movements",
+      "label": "Movimientos",
+      "section": "",
+      "group": "Finanzas",
+      "title": "Movimientos de ingresos y egresos",
+      "tabs": []
+    },
+    {
+      "route": "/finances/payment-method-types",
+      "label": "Ingresos y Egresos - M. Pago",
+      "section": "",
+      "group": "Finanzas",
+      "title": "Ingresos y egresos por métodos de pago",
+      "tabs": []
+    },
+    {
+      "route": "/finances/to-pay",
+      "label": "Cuentas por pagar",
+      "section": "",
+      "group": "Finanzas",
+      "title": "Cuentas por pagar",
+      "tabs": []
+    },
+    {
+      "route": "/finances/unpaid",
+      "label": "Cuentas por cobrar",
+      "section": "",
+      "group": "Finanzas",
+      "title": "Cuentas por cobrar",
+      "tabs": []
+    },
+    {
+      "route": "/fixed-asset/items",
+      "label": "Ítems",
+      "section": "",
+      "group": "Activos fijos",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/fixed-asset/purchases",
+      "label": "Compras",
+      "section": "",
+      "group": "Activos fijos",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/incentives",
+      "label": "Productos",
+      "section": "",
+      "group": "Comisiones",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/inventories/configuration",
+      "label": "Inventarios",
+      "section": "",
+      "group": "Configuración",
+      "title": "Configuraciones",
+      "tabs": []
+    },
+    {
+      "route": "/inventory",
+      "label": "Movimientos",
+      "section": "",
+      "group": "Inventario",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/item-lots",
+      "label": "Series",
+      "section": "",
+      "group": "Productos y servicios",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/item-sets",
+      "label": "Conjuntos/Packs/Promociones",
+      "section": "",
+      "group": "Productos y servicios",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/items",
+      "label": "Productos",
+      "section": "",
+      "group": "Productos y servicios",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/items_ecommerce",
+      "label": "Productos Tienda Virtual",
+      "section": "",
+      "group": "Tienda virtual",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/list-attributes",
+      "label": "Listado de Atributos",
+      "section": "",
+      "group": "Configuración",
+      "title": "Listado de Atributos",
+      "tabs": []
+    },
+    {
+      "route": "/list-bank-accounts",
+      "label": "Listado de cuentas bancarias",
+      "section": "",
+      "group": "Configuración",
+      "title": "Listado de cuentas bancarias",
+      "tabs": []
+    },
+    {
+      "route": "/list-banks",
+      "label": "Listado de bancos",
+      "section": "",
+      "group": "Configuración",
+      "title": "Listado de bancos",
+      "tabs": []
+    },
+    {
+      "route": "/list-cards",
+      "label": "Listado de tarjetas",
+      "section": "",
+      "group": "Configuración",
+      "title": "Listado de tarjetas",
+      "tabs": []
+    },
+    {
+      "route": "/list-currencies",
+      "label": "Lista de monedas",
+      "section": "",
+      "group": "Configuración",
+      "title": "Listado de monedas",
+      "tabs": []
+    },
+    {
+      "route": "/list-detractions",
+      "label": "Listado de tipos de detracciones",
+      "section": "",
+      "group": "Configuración",
+      "title": "Listado de tipos de detracciones",
+      "tabs": []
+    },
+    {
+      "route": "/list-incomes",
+      "label": "Motivos de ingresos / Gastos",
+      "section": "",
+      "group": "Configuración",
+      "title": "Motivos de gastos",
+      "tabs": []
+    },
+    {
+      "route": "/list-payment-methods",
+      "label": "Métodos de pago - ingreso / gastos",
+      "section": "",
+      "group": "Configuración",
+      "title": "Métodos de gasto",
+      "tabs": []
+    },
+    {
+      "route": "/list-payments",
+      "label": "Listado de métodos de pago",
+      "section": "",
+      "group": "Configuración",
+      "title": "Listado de métodos de pago",
+      "tabs": []
+    },
+    {
+      "route": "/list-platforms",
+      "label": "Plataformas",
+      "section": "",
+      "group": "Configuración",
+      "title": "Plataformas",
+      "tabs": []
+    },
+    {
+      "route": "/list-reports",
+      "label": "Reportes",
+      "section": "",
+      "group": "",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/list-settings",
+      "label": "Configuración",
+      "section": "",
+      "group": "",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/list-units",
+      "label": "Listado de unidades",
+      "section": "",
+      "group": "Configuración",
+      "title": "Listado de unidades",
+      "tabs": []
+    },
+    {
+      "route": "/list-vouchers-type",
+      "label": "Tipos de comprobantes INGRESOS Y GASTOS",
+      "section": "",
+      "group": "Configuración",
+      "title": "Tipos de comprobantes",
+      "tabs": []
+    },
+    {
+      "route": "/login-page",
+      "label": "Login",
+      "section": "",
+      "group": "Configuración",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/offline-configurations",
+      "label": "Modo offline",
+      "section": "",
+      "group": "Configuración",
+      "title": "Modo offline",
+      "tabs": []
+    },
+    {
+      "route": "/order-forms",
+      "label": "Listado",
+      "section": "",
+      "group": "Ordenes de pedido",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/order-notes",
+      "label": "Pedidos",
+      "section": "",
+      "group": "Ventas",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/orders",
+      "label": "Pedidos",
+      "section": "",
+      "group": "Tienda virtual",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/perceptions",
+      "label": "Percepciones",
+      "section": "",
+      "group": "Comprobantes avanzados",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/person-types",
+      "label": "Tipos de clientes",
+      "section": "",
+      "group": "Clientes",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/persons/customers",
+      "label": "Clientes",
+      "section": "",
+      "group": "Clientes",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/persons/suppliers",
+      "label": "Listado",
+      "section": "",
+      "group": "Proveedores",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/pos",
+      "label": "Punto de venta",
+      "section": "",
+      "group": "POS",
+      "title": "Buscar con escaner de código de barras",
+      "tabs": []
+    },
+    {
+      "route": "/production-orders",
+      "label": "Ordenes de Producción",
+      "section": "",
+      "group": "Contratos",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/promotions",
+      "label": "Promociones y banners",
+      "section": "",
+      "group": "Tienda virtual",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/purchase-orders",
+      "label": "Ordenes de compra",
+      "section": "",
+      "group": "Compras",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/purchase-quotations",
+      "label": "Solicitar cotización",
+      "section": "",
+      "group": "Proveedores",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/purchases",
+      "label": "Listado",
+      "section": "",
+      "group": "Compras",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/purchases/create",
+      "label": "Nuevo",
+      "section": "",
+      "group": "Compras",
+      "title": "Nueva Compra",
+      "tabs": []
+    },
+    {
+      "route": "/quotations",
+      "label": "Cotizaciones",
+      "section": "",
+      "group": "Ventas",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/reports/commercial-analysis",
+      "label": "Análisis comercial",
+      "section": "",
+      "group": "Reportes",
+      "title": "Análisis comercial",
+      "tabs": []
+    },
+    {
+      "route": "/reports/commissions",
+      "label": "Ventas",
+      "section": "",
+      "group": "Reportes",
+      "title": "Comisiones vendedores - ventas",
+      "tabs": []
+    },
+    {
+      "route": "/reports/consistency-documents",
+      "label": "Consistencia documentos",
+      "section": "",
+      "group": "Reportes",
+      "title": "Consistencia de documentos",
+      "tabs": []
+    },
+    {
+      "route": "/reports/customers",
+      "label": "Clientes",
+      "section": "",
+      "group": "Reportes",
+      "title": "Consulta de documentos por cliente",
+      "tabs": []
+    },
+    {
+      "route": "/reports/document-detractions",
+      "label": "Detracciones",
+      "section": "",
+      "group": "Reportes",
+      "title": "Consulta de detracciones",
+      "tabs": []
+    },
+    {
+      "route": "/reports/fixed-asset-purchases",
+      "label": "Activos fijos",
+      "section": "",
+      "group": "Reportes",
+      "title": "Activos fijos",
+      "tabs": []
+    },
+    {
+      "route": "/reports/general-items",
+      "label": "Productos",
+      "section": "",
+      "group": "Reportes",
+      "title": "Reporte general de productos",
+      "tabs": []
+    },
+    {
+      "route": "/reports/inventory",
+      "label": "Reporte Inventario",
+      "section": "",
+      "group": "Inventario",
+      "title": "Consulta de inventarios",
+      "tabs": []
+    },
+    {
+      "route": "/reports/items",
+      "label": "Producto - busqueda individual",
+      "section": "",
+      "group": "Reportes",
+      "title": "Consulta de documentos por producto",
+      "tabs": []
+    },
+    {
+      "route": "/reports/kardex",
+      "label": "Reporte Kardex",
+      "section": "",
+      "group": "Inventario",
+      "title": "Consulta kardex",
+      "tabs": [
+        "General",
+        "Por Lotes",
+        "Por series"
+      ]
+    },
+    {
+      "route": "/reports/massive-downloads",
+      "label": "Descarga masiva - documentos",
+      "section": "",
+      "group": "Reportes",
+      "title": "Descarga masiva de documentos",
+      "tabs": []
+    },
+    {
+      "route": "/reports/order-notes-consolidated",
+      "label": "Consolidado de items",
+      "section": "",
+      "group": "Reportes",
+      "title": "Consolidado de items por cliente/vendedor",
+      "tabs": []
+    },
+    {
+      "route": "/reports/order-notes-general",
+      "label": "General",
+      "section": "",
+      "group": "Reportes",
+      "title": "R. General por cliente/vendedor",
+      "tabs": []
+    },
+    {
+      "route": "/reports/purchases",
+      "label": "Compras totales",
+      "section": "",
+      "group": "Reportes",
+      "title": "Consulta de Compras",
+      "tabs": []
+    },
+    {
+      "route": "/reports/quotations",
+      "label": "Cotizaciones",
+      "section": "",
+      "group": "Reportes",
+      "title": "Consulta de Cotizaciones",
+      "tabs": []
+    },
+    {
+      "route": "/reports/sale-notes",
+      "label": "Notas de Venta",
+      "section": "",
+      "group": "Reportes",
+      "title": "Consulta de Notas de venta",
+      "tabs": []
+    },
+    {
+      "route": "/reports/sales",
+      "label": "Documentos",
+      "section": "",
+      "group": "Reportes",
+      "title": "Consulta de Documentos",
+      "tabs": []
+    },
+    {
+      "route": "/reports/sales-consolidated",
+      "label": "Consolidado de items",
+      "section": "",
+      "group": "Reportes",
+      "title": "Consolidado de items por cliente/vendedor - ventas",
+      "tabs": []
+    },
+    {
+      "route": "/reports/sire/rce",
+      "label": "SIRE - Registro de compras (RCE)",
+      "section": "",
+      "group": "Reportes",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/reports/sire/rvie",
+      "label": "SIRE - Registro de ventas (RVIE)",
+      "section": "",
+      "group": "Reportes",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/reports/user-commissions",
+      "label": "Utilidad ventas",
+      "section": "",
+      "group": "Reportes",
+      "title": "Comisiones vendedores - utilidades",
+      "tabs": []
+    },
+    {
+      "route": "/reports/validate-documents",
+      "label": "Validador de documentos",
+      "section": "",
+      "group": "Reportes",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/reports/valued-kardex",
+      "label": "Kardex valorizado",
+      "section": "",
+      "group": "Inventario",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/retentions",
+      "label": "Retenciones",
+      "section": "",
+      "group": "Comprobantes avanzados",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/sale-notes",
+      "label": "Notas de Venta",
+      "section": "",
+      "group": "Ventas",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/sale-opportunities",
+      "label": "Oportunidad de venta",
+      "section": "",
+      "group": "Ventas",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/series-configurations",
+      "label": "Numeración de facturación",
+      "section": "",
+      "group": "Configuración",
+      "title": "Numeración de facturación",
+      "tabs": []
+    },
+    {
+      "route": "/services",
+      "label": "Servicios",
+      "section": "",
+      "group": "Productos y servicios",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/summaries",
+      "label": "Resúmenes",
+      "section": "",
+      "group": "Resúmenes y Anulaciones",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/tags",
+      "label": "Categorías",
+      "section": "",
+      "group": "Tienda virtual",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/tasks",
+      "label": "Tareas programadas",
+      "section": "",
+      "group": "Configuración",
+      "title": "Tareas programadas",
+      "tabs": []
+    },
+    {
+      "route": "/technical-services",
+      "label": "Servicio de soporte técnico",
+      "section": "",
+      "group": "Ventas",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/transfers",
+      "label": "Traslados",
+      "section": "",
+      "group": "Inventario",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/treasury",
+      "label": "Resumen",
+      "section": "",
+      "group": "Tesorería",
+      "title": "Tesorería — Resumen de saldos",
+      "tabs": []
+    },
+    {
+      "route": "/treasury/accounts",
+      "label": "Cuentas",
+      "section": "",
+      "group": "Tesorería",
+      "title": "Tesorería — Cuentas bancarias y cajas",
+      "tabs": []
+    },
+    {
+      "route": "/treasury/cash-book",
+      "label": "Libro Caja y Bancos",
+      "section": "",
+      "group": "Tesorería",
+      "title": "Tesorería — Libro Caja y Bancos",
+      "tabs": [
+        "Formato 1.1 — Efectivo (Caja)",
+        "Formato 1.2 — Cuenta corriente (Bancos)"
+      ]
+    },
+    {
+      "route": "/treasury/cash-counts",
+      "label": "Arqueo de caja",
+      "section": "",
+      "group": "Tesorería",
+      "title": "Tesorería — Arqueo de caja",
+      "tabs": []
+    },
+    {
+      "route": "/treasury/cash-flow",
+      "label": "Flujo de caja",
+      "section": "",
+      "group": "Tesorería",
+      "title": "Tesorería — Flujo de caja",
+      "tabs": [
+        "Flujo de caja real",
+        "Flujo de caja proyectado"
+      ]
+    },
+    {
+      "route": "/treasury/detractions",
+      "label": "Detracciones",
+      "section": "",
+      "group": "Tesorería",
+      "title": "Tesorería — Detracciones",
+      "tabs": [
+        "Por cobrar",
+        "Por pagar",
+        "Retenciones y percepciones"
+      ]
+    },
+    {
+      "route": "/treasury/holidays",
+      "label": "Feriados",
+      "section": "",
+      "group": "Tesorería",
+      "title": "Tesorería — Feriados",
+      "tabs": []
+    },
+    {
+      "route": "/treasury/instruments",
+      "label": "Cheques y letras",
+      "section": "",
+      "group": "Tesorería",
+      "title": "Tesorería — Cheques y letras",
+      "tabs": [
+        "Cheques recibidos",
+        "Cheques emitidos",
+        "Letras por cobrar",
+        "Letras por pagar"
+      ]
+    },
+    {
+      "route": "/treasury/movements",
+      "label": "Movimientos",
+      "section": "",
+      "group": "Tesorería",
+      "title": "Tesorería — Movimientos",
+      "tabs": []
+    },
+    {
+      "route": "/treasury/receivables-payables",
+      "label": "Cobranzas y pagos",
+      "section": "",
+      "group": "Tesorería",
+      "title": "Tesorería — Cobranzas y pagos",
+      "tabs": [
+        "Por cobrar (15)",
+        "Por pagar (4)",
+        "Antigüedad de saldos",
+        "Alertas (20)"
+      ]
+    },
+    {
+      "route": "/treasury/reconciliation",
+      "label": "Conciliación bancaria",
+      "section": "",
+      "group": "Tesorería",
+      "title": "Tesorería — Conciliación bancaria",
+      "tabs": []
+    },
+    {
+      "route": "/treasury/transfers",
+      "label": "Transferencias",
+      "section": "",
+      "group": "Tesorería",
+      "title": "Tesorería — Transferencias",
+      "tabs": []
+    },
+    {
+      "route": "/user-commissions",
+      "label": "Vendedores",
+      "section": "",
+      "group": "Comisiones",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/users",
+      "label": "Usuarios",
+      "section": "",
+      "group": "Usuarios, locales y series",
+      "title": "",
+      "tabs": []
+    },
+    {
+      "route": "/voided",
+      "label": "Anulaciones",
+      "section": "",
+      "group": "Resúmenes y Anulaciones",
+      "title": "",
+      "tabs": []
+    }
+  ],
+  "products": [
+    "Access Point Empotrable PoE - TP-Link",
+    "Adaptador de Audio Bluetooth 5.0 USB - TP-Link",
+    "Adaptador USB-C a HDMI 4K - Anker",
+    "Adaptador VGA a HDMI con Audio",
+    "Adaptador WiFi USB Nano 150 Mbps - TP-Link",
+    "Archivador de Palanca Lomo Ancho A4 - Artesco",
+    "Archivador de Palanca Tamaño Oficio - Artesco",
+    "Archivador Metálico de 4 Gavetas",
+    "Atlas Geográfico del Perú",
+    "Audífonos Bluetooth Plegables Over-Ear - HP",
+    "Audífonos con Micrófono USB H390 - Logitech",
+    "Audífonos In-Ear con Cable 3.5 mm y Micrófono - Sa",
+    "Audífonos Inalámbricos TWS con Estuche de Carga -",
+    "Bandeja Apilable para Documentos",
+    "Block de Notas Adhesivas 76x76 mm - 3M",
+    "BOMBA DE FRENO FOTON AUMAN 1/4 CON PIN - Kingston",
+    "Botella de Tinta Color 003 de 65 ml - Epson",
+    "Botella de Tinta Negra 003 de 65 ml - Epson",
+    "Cable de Red UTP Cat6 de 3 m - TP-Link",
+    "Cable HDMI 2.0 de 1.8 m - Anker",
+    "Cable Lightning a USB Certificado 1 m - Anker",
+    "Cable USB-C a USB-C 1 m Carga Rápida - Anker",
+    "Caja de Papel Bond A4 (10 Paq.)",
+    "Calculadora de Escritorio 12 Dígitos",
+    "Cargador de Pared USB-C 20W - Samsung",
+    "Cargador Rápido 65W GaN Doble Puerto - Anker",
+    "Cartucho de Tinta Negro HP 664 - HP",
+    "Cartucho de Tinta Tricolor HP 664 - HP",
+    "Cinta Adhesiva Invisible 19 mm x 33 m - 3M",
+    "Cinta de Embalaje Transparente 48 mm - 3M",
+    "Clips Metálicos N°1 (Caja x 100) - Artesco",
+    "Colores Largos x 12 - Faber-Castell",
+    "Combo Teclado y Mouse Inalámbrico MK235 - Logitech",
+    "Conectores RJ45 Cat6 (Bolsa x 100)",
+    "Corrector Líquido 20 ml - Artesco",
+    "Cuaderno A4 Cuadriculado 100 Hojas - Artesco",
+    "Diccionario Escolar Español Ilustrado",
+    "Disco Duro Externo 1 TB USB 3.0 - Samsung",
+    "Disco Sólido SSD 1 TB NVMe M.2 - Samsung",
+    "Disco Sólido SSD 480 GB SATA - Kingston",
+    "Engrapador Metálico 24/6 - Artesco",
+    "Escritorio en L con Cajonera",
+    "Escritorio Melamine 120x60 cm",
+    "Estabilizador de Voltaje 1000VA",
+    "Estante Organizador de 5 Niveles",
+    "Etiquetas Adhesivas Blancas A4 (Caja x 100)",
+    "Extensión USB 2.0 de 3 m",
+    "Folder Manila A4 (Paq. x 25) - Artesco",
+    "Fólder Plástico con Fastener (Paq. x 12) - Artesco",
+    "Grapas 26/6 (Caja x 5000) - Artesco"
+  ]
+}
