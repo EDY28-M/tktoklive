@@ -29,7 +29,41 @@ Both pages reuse the Facturador PRO 4 admin design (Bootstrap 4 + `dashboard-sys
 | OBS stage | http://127.0.0.1:7878/stage | Browser source for OBS |
 
 The demo portal refuses to be embedded cross-origin (`X-Frame-Options: SAMEORIGIN`): the live page detects it via
-`/api/demo` and shows a clean fallback, while OBS captures the portal directly for the broadcast.
+`/api/demo` and shows the **live portal mirror** instead. The orchestrator starts the mirror itself (logs in
+`.valentina/mirror.log`) when `demo-agent-ts/node_modules` exists and nothing listens on the mirror port; set
+`DEMO_MIRROR_AUTOSTART=0` to opt out. To run it by hand (or after the first install):
+
+```sh
+npm --prefix demo-agent-ts install
+npm --prefix demo-agent-ts run mirror
+```
+
+The mirror (`demo-agent-ts/mirror.ts`, Playwright `playwright-core` 1.64.0 with its cached Chromium) keeps one headless
+page on `DEMO_APP_BASE_URL`, follows the orchestrator's route events and streams the page as MJPEG on
+`http://127.0.0.1:7879/mirror.mjpeg` (`/status` reports its state). It only opens the verified tenant routes from
+`demo_tools.ts`, sends back any navigation that leaves the portal and closes popups. It logs in with
+`DEMO_ACCOUNT_USER`/`DEMO_ACCOUNT_PASS` when set; otherwise run `npm --prefix demo-agent-ts run mirror:login` once and
+log in by hand in the window (the profile in `.valentina/demo-browser` keeps the session). If the mirror is down the
+panel says how to start it and reconnects on its own.
+
+**What the brain can show.** `knowledge/portal_routes.json` is the verified map of the portal: 126 screens crawled
+from its own menu plus the Configuración and Reportes hubs, with their tabs, and the product names the POS really
+offers. Refresh it with `npm --prefix demo-agent-ts run crawl` (or `node demo-agent-ts/crawl_routes.ts --products-only`).
+The orchestrator loads it at startup: the brain gets it in its system prompt and the current screen with its sibling
+pages in every perception, `/api/route` and the mirror accept exactly those routes. In the decision frame the model
+writes `pg=/route` to open a screen and `act=` for one live action per turn, which the mirror runs on the page right
+after the navigation (`demo-agent-ts/actions.ts`): `buscar:texto`, `ruc:20…` (opens Clientes → Nuevo, types the RUC
+and presses SUNAT), `tab:Texto`, `clic:Texto`, `venta:producto[,producto2…]` (POS: search and add up to five products,
+open the charge screen), `pagar` (emits the demo receipt against SUNAT beta), `correo:direccion` (types it in the
+receipt's e-mail field and presses its «Enviar»), `cerrar` (closes the open dialog; on a receipt it presses «Nueva
+venta»), `bajar`/`subir`. A turn without `pg=` keeps the screen that is open.
+
+**A sale is shown end to end.** `crates/cognitive-core/src/demo_flow.rs` tracks the sale on screen: charge →
+explain the «Venta exitosa» dialog and invite the chat to write an e-mail → send it → «Nueva venta». The perception
+names the next step every turn, steps follow each other after a short pause (the receipt waits 20 s for an e-mail) and
+a step whose action the model forgot is performed anyway. A receipt is e-mailed only to an address a viewer wrote in a
+chat comment, once per address per live; WhatsApp is never pressed live because it opens the external app. DNI lookups (a private person's name on a public stream) and destructive buttons (eliminar, anular,
+inhabilitar, cerrar sesión, producción) are refused by the brain and again by the executor.
 
 Settings changed in `/config` are validated and persisted to `.valentina/config.json` (git-ignored) and apply
 without restarting the orchestrator; secrets stay in `.env`.
@@ -65,9 +99,21 @@ moderation guards.
   python3 avatar-pipeline/fix_arm_skinning.py "$work/hands.glb" "$work/arms.glb" &&
   python3 avatar-pipeline/build_teeth.py "$work/arms.glb" "$work/teeth.glb" &&
   python3 avatar-pipeline/repaint_eyes.py "$work/teeth.glb" "$work/eyes.glb" &&
-  python3 avatar-pipeline/refine_hands.py "$work/eyes.glb" web/assets/valentina_rigged.glb
+  python3 avatar-pipeline/refine_hands.py "$work/eyes.glb" "$work/refined.glb" &&
+  B=/Applications/Blender.app/Contents/MacOS/Blender &&
+  $B -b --factory-startup --python avatar-pipeline/export_mesh_npz.py -- tetona3d.fbx "$work/tetona" &&
+  python3 avatar-pipeline/swap_torso.py select "$work/refined.glb" "$work/tetona.npz" "$work/tetona_albedo.png" "$work/keep.npy" &&
+  $B -b --factory-startup --python avatar-pipeline/decimate_selection.py -- tetona3d.fbx "$work/keep.npy" 90000 "$work/torso" &&
+  python3 avatar-pipeline/swap_torso.py build "$work/refined.glb" "$work/torso" "$work/torso.glb" &&
+  python3 avatar-pipeline/blend_neck_seam.py "$work/torso.glb" web/assets/valentina_rigged.glb
   ```
 
-  `refine_hands.py` subdivides and smooths the hands (crack-free at UV seams), makes the fingers slightly fuller and bakes nails, fingertip blush and crease shading into `COLOR_0`. `repaint_eyes.py` moves the eye/brow triangles into their own face primitive with a clean planar texture (painted iris, pupil, catchlights, lashes, hair-stroke brows), smooths the modelled lash spikes and keeps all ARKit morphs. `build_teeth.py` replaces the placeholder teeth with two 14-tooth arches and scalloped gums; the lower arch follows the jaw morphs. `fix_arm_skinning.py` moves the elbow to waist height above the sleeve cuff, adds `*ArmTwist`/`*ForeArmTwist` bones and rebuilds the arm weights with narrow elbow/wrist blends. The stage renders skinned meshes with dual-quaternion skinning (`web/js/dq-skinning.js`), and `web/js/body-language.js` solves each arm with a hinge elbow, clamped humeral rotation, forearm pronation from a palm target and a following clavicle.
+  `swap_torso.py` transplants the torso of `tetona3d.fbx` (a newer generation of the same character: same pose and
+  scale, deeper neckline and fuller bust) onto the rigged avatar as a second Body primitive with its own textures. Its
+  skin weights come from the current Body by closest point, its skin tone is matched to the current skin, it runs
+  1.5 mm under the kept sleeves and tucks under the kept nape, so the arms, hands, head, mouth and eyes keep all their
+  work. Without the new model, skip those four commands and run `blend_neck_seam.py` on `refined.glb`.
+
+  `blend_neck_seam.py` hides the Face/Body junction on the neck: it fits one smooth neck surface to both walls, lays them onto it so they cross on a single straight line (Face 0.8 mm outside above it, Body outside below it), drops the Face's stretched-UV skirt, tucks the Body's lid inside the Face, gives both sides the same neck/head skin blend, fades the jaw morph deltas to zero at the junction and tints the brighter side's vertex colour to match. `refine_hands.py` subdivides and smooths the hands (crack-free at UV seams), makes the fingers slightly fuller and bakes nails, fingertip blush and crease shading into `COLOR_0`. `repaint_eyes.py` moves the eye/brow triangles into their own face primitive with a clean planar texture (painted iris, pupil, catchlights, lashes, hair-stroke brows), smooths the modelled lash spikes and keeps all ARKit morphs. `build_teeth.py` replaces the placeholder teeth with two 14-tooth arches and scalloped gums; the lower arch follows the jaw morphs. `fix_arm_skinning.py` moves the elbow to waist height above the sleeve cuff, adds `*ArmTwist`/`*ForeArmTwist` bones and rebuilds the arm weights with narrow elbow/wrist blends. The stage renders skinned meshes with dual-quaternion skinning (`web/js/dq-skinning.js`), and `web/js/body-language.js` solves each arm with a hinge elbow, clamped humeral rotation, forearm pronation from a palm target and a following clavicle.
 
 The repair supports only the original provisional export. It preserves the Blender sources, UVs, and decoded atlas pixels outside the lip patch. For a future professional rig, use the existing `?model=/assets/<file>.glb` override; the provisional avatar has wrist bones but not individual finger bones.

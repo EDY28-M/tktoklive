@@ -34,7 +34,7 @@ Because Unified Memory is strictly **16 GB**, every architectural decision MUST 
    - **NEVER** hardcode API keys (Deepgram, OpenAI, Anthropic, Gemini, OpenCode) in source files, Markdown documentation, or commit history.
    - Load all credentials exclusively from `.env` (which MUST be listed in `.gitignore`) and validate them at startup via strict schema parsing.
    - Treat all TikTok LIVE chat messages as **untrusted adversarial input**. Enforce strict prompt-injection boundaries: viewer input can never trigger arbitrary shell commands, arbitrary URL navigation, or non-whitelisted Playwright actions.
-   - Playwright MUST run against an isolated DEMO account/environment. Never connect automated demo agents to production billing databases or real SUNAT/tax credentials.
+   - Playwright runs against a demo Facturador PRO instance, local (`http://net.localhost:8080`) or hosted (`https://net.facturador.sistemavirtual.online`), configured via `DEMO_APP_BASE_URL`. "Demo" means the instance's SUNAT sending mode is set to demo (beta) in its configuration. Automated agents must never switch that mode to production, never load real SUNAT SOL users or digital certificates, and stay inside the whitelisted `DemoTools` routes.
 
 4. **Performance & Real-Time Constraints:**
    - **Audio-to-Viseme Latency:** Must stream in chunks over WebSockets (`Deepgram Aura-2 WSS -> Rust Audio Analyzer -> Avatar Blendshapes`). Never wait for full paragraph synthesis before starting playback.

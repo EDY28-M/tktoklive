@@ -6,6 +6,7 @@
 //! - [`decision`]: the compact decision frame the model emits before it speaks, plus its strict validation.
 //! - [`memory`]: the hybrid memory (immediate, episodic, per-user, semantic, continuity) with JSON persistence.
 //! - [`scheduler`]: adaptive pacing, commercial cooldown, rate/token guards and prepared-decision invalidation.
+//! - [`portal`]: the verified route catalog of the demo portal (screens Valentina can open and explain).
 //! - [`prompt`]: persona, operating rules, protocol contract and verified knowledge injected into the LLM.
 //! - [`quality`]: transcript-level naturalness metrics used by the conversation evaluations.
 //! - [`timeutil`]: Peruvian civil clock without an external date crate.
@@ -14,19 +15,24 @@
 //! inside its existing async runtime without extra dependencies.
 
 pub mod decision;
+pub mod demo_flow;
 pub mod memory;
 pub mod perception;
+pub mod portal;
 pub mod prompt;
 pub mod quality;
 pub mod scheduler;
 pub mod timeutil;
+pub mod tour;
 
 pub use decision::{
     parse_header_line, Capability, Decision, DecisionHeader, DecisionSource, FrameParser,
     HeaderError, Mood, OfferIntent, PROTOCOL_TAG,
 };
+pub use demo_flow::SaleStep;
 pub use memory::{Episode, EpisodeKind, Exchange, MemoryContext, MemoryStore, Role, UserProfile};
 pub use perception::{CommentView, Importance, Perception, Trigger, ViewerView};
+pub use portal::{PortalCatalog, PortalRoute};
 pub use prompt::{
     build_decision_prompt, build_system_prompt, is_complex_question, CommercialConfig,
 };

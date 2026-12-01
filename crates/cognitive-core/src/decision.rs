@@ -331,6 +331,12 @@ pub struct Decision {
     pub mood: Option<Mood>,
     pub energy: f32,
     pub module: Option<DemoModule>,
+    /// Screen of the verified portal catalog to open (validated by the orchestrator against the catalog).
+    #[serde(default)]
+    pub route: Option<String>,
+    /// One live action on the open screen (search, RUC lookup, tab, click, POS sale).
+    #[serde(default)]
+    pub action: Option<DemoAction>,
     pub scene: Option<BroadcastScene>,
     pub sales_stage: Option<SalesStage>,
     pub offer: OfferIntent,
@@ -354,6 +360,8 @@ impl Decision {
             mood: None,
             energy: 0.4,
             module: None,
+            route: None,
+            action: None,
             scene: None,
             sales_stage: None,
             offer: OfferIntent::None,
@@ -385,9 +393,19 @@ impl Decision {
                 cue.gaze = mood.default_gaze();
             }
         }
-        if let Some(module) = self.module {
-            // Authorized environment control: only whitelisted demo modules from director-protocol.
-            cue.actions = vec![DemoAction::OpenDemoModule { module }];
+        // Authorized environment control comes only from this decision: a catalog route (or a legacy module), then at
+        // most one live action. A pre-filled cue (the keyword responder guesses a module for replies) must not move
+        // the screen on its own, or the demo jumps to pages nobody chose.
+        cue.actions.clear();
+        if let Some(route) = &self.route {
+            cue.actions.push(DemoAction::OpenRoute { route: route.clone() });
+        } else if let Some(module) = self.module {
+            cue.actions.push(DemoAction::OpenDemoModule { module });
+        }
+        if let Some(action) = &self.action {
+            cue.actions.push(action.clone());
+        }
+        if self.route.is_some() || self.module.is_some() || self.action.is_some() {
             cue.gaze = GazeTarget::Screen;
             cue.scene = BroadcastScene::SoftwareDemo;
         }
@@ -402,8 +420,13 @@ impl Decision {
     /// Compact operator label: "mostrar funcionalidad · kardex · oferta soft".
     pub fn action_label(&self) -> String {
         let mut parts = vec![self.capability.label_es().to_string()];
-        if let Some(module) = self.module {
+        if let Some(route) = &self.route {
+            parts.push(route.clone());
+        } else if let Some(module) = self.module {
             parts.push(module_code(module).to_string());
+        }
+        if let Some(action) = &self.action {
+            parts.push(action_label_es(action));
         }
         if let Some(scene) = self.scene {
             parts.push(format!("escena {}", scene_code(scene)));
@@ -476,6 +499,90 @@ pub fn parse_module(code: &str) -> Option<DemoModule> {
     })
 }
 
+/// Button/link labels the live demo never clicks, whatever the chat or the model asks: they delete, disable,
+/// log out or move the portal out of SUNAT demo mode.
+const DESTRUCTIVE_LABELS: &[&str] = &[
+    "eliminar", "borrar", "anular", "inhabilitar", "deshabilitar", "desactivar", "dar de baja", "cerrar sesion",
+    "cerrar sesión", "salir", "logout", "restablecer", "resetear", "vaciar", "produccion", "producción",
+];
+
+pub fn is_destructive_label(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    DESTRUCTIVE_LABELS.iter().any(|word| lower.contains(word))
+}
+
+/// Parses `act=kind:argument` (spaces written as `_`): buscar:texto, ruc:20123456789, tab:Texto, clic:Texto,
+/// venta:producto, pagar, cerrar, bajar, subir.
+pub fn parse_action(value: &str) -> Result<DemoAction, String> {
+    let (kind, arg) = value.split_once(':').unwrap_or((value, ""));
+    let text = keep_chars(arg, director_protocol::MAX_ACTION_TEXT, true)
+        .replace('_', " ")
+        .trim()
+        .to_string();
+    let needs_text = |action: DemoAction| {
+        if text.is_empty() {
+            Err(format!("acción sin texto: {value}"))
+        } else {
+            Ok(action)
+        }
+    };
+    match kind.trim().to_lowercase().as_str() {
+        "buscar" | "search" => needs_text(DemoAction::SearchProduct { query: text.clone() }),
+        "ruc" => {
+            let digits: String = arg.chars().filter(|c| c.is_ascii_digit()).collect();
+            if digits.len() == 11 && (digits.starts_with("10") || digits.starts_with("20")) {
+                Ok(DemoAction::LookupRucOrDni { number: digits })
+            } else {
+                Err(format!("RUC inválido: {arg}"))
+            }
+        }
+        // A DNI shows a private person's full name on a public stream: never looked up live.
+        "dni" => Err("consulta de DNI no permitida en vivo".to_string()),
+        "tab" | "pestana" | "pestaña" => needs_text(DemoAction::OpenTab { label: text.clone() }),
+        "clic" | "click" => {
+            if is_destructive_label(&text) {
+                Err(format!("clic bloqueado (destructivo): {text}"))
+            } else {
+                needs_text(DemoAction::ClickText { text: text.clone() })
+            }
+        }
+        "venta" | "vender" => Ok(DemoAction::PosSale { query: text.clone() }),
+        "pagar" | "cobrar" => Ok(DemoAction::PosPay),
+        "cerrar" | "nueva_venta" | "nuevaventa" => Ok(DemoAction::CloseDialog),
+        "recorrido" | "tour" | "modulos" | "módulos" => Ok(DemoAction::StartSystemTour),
+        // The address is checked on the raw argument (the text filter above drops '@'); the agent also requires it to
+        // come from a viewer's own comment.
+        "correo" | "email" | "enviar_correo" => director_protocol::normalize_email(arg)
+            .map(|email| DemoAction::SendReceiptEmail { email })
+            .ok_or_else(|| format!("correo inválido: {arg}")),
+        "bajar" => Ok(DemoAction::Scroll { down: true }),
+        "subir" => Ok(DemoAction::Scroll { down: false }),
+        _ => Err(format!("acción desconocida: {value}")),
+    }
+}
+
+/// Spanish label of a live action for the operator dashboard.
+pub fn action_label_es(action: &DemoAction) -> String {
+    match action {
+        DemoAction::SearchProduct { query } => format!("buscar «{query}»"),
+        DemoAction::LookupRucOrDni { number } => format!("consulta SUNAT {number}"),
+        DemoAction::OpenTab { label } => format!("pestaña «{label}»"),
+        DemoAction::ClickText { text } => format!("clic «{text}»"),
+        DemoAction::PosSale { query } if query.is_empty() => "venta POS".to_string(),
+        DemoAction::PosSale { query } => format!("venta POS «{query}»"),
+        DemoAction::PosPay => "cobrar venta".to_string(),
+        DemoAction::CloseDialog => "cerrar ventana".to_string(),
+        DemoAction::SendReceiptEmail { .. } => "enviar comprobante por correo".to_string(),
+        DemoAction::StartSystemTour => "recorrido del sistema".to_string(),
+        DemoAction::Scroll { down: true } => "bajar".to_string(),
+        DemoAction::Scroll { down: false } => "subir".to_string(),
+        DemoAction::OpenRoute { route } => route.clone(),
+        DemoAction::OpenDemoModule { module } => module_code(*module).to_string(),
+        DemoAction::HighlightSelector { selector_key } => format!("resaltar {selector_key}"),
+        DemoAction::ResetDemo => "reiniciar demo".to_string(),
+    }
+}
+
 pub const fn scene_code(scene: BroadcastScene) -> &'static str {
     match scene {
         BroadcastScene::Presenter => "presenter",
@@ -539,6 +646,8 @@ pub struct DecisionHeader {
     pub mood: Option<Mood>,
     pub energy: Option<f32>,
     pub module: Option<DemoModule>,
+    pub route: Option<String>,
+    pub action: Option<DemoAction>,
     pub scene: Option<BroadcastScene>,
     pub sales_stage: Option<SalesStage>,
     pub offer: Option<OfferIntent>,
@@ -563,6 +672,8 @@ impl DecisionHeader {
             mood: self.mood,
             energy: self.energy.unwrap_or(0.7).clamp(0.0, 1.0),
             module: self.module,
+            route: self.route,
+            action: self.action,
             scene: self.scene,
             sales_stage: self.sales_stage,
             offer: self.offer.unwrap_or_default(),
@@ -683,6 +794,18 @@ pub fn parse_header_line(line: &str) -> Result<DecisionHeader, HeaderError> {
                 None => header
                     .warnings
                     .push(format!("módulo no autorizado: {value}")),
+            },
+            "pg" | "page" | "ruta" => {
+                let route = value.trim_end_matches('/').to_ascii_lowercase();
+                if director_protocol::is_route_shape(&route) {
+                    header.route = Some(route);
+                } else {
+                    header.warnings.push(format!("ruta inválida: {value}"));
+                }
+            }
+            "act" | "action" | "accion" => match parse_action(value) {
+                Ok(action) => header.action = Some(action),
+                Err(reason) => header.warnings.push(reason),
             },
             "sc" | "scene" => match parse_scene(value) {
                 Some(scene) => header.scene = Some(scene),
@@ -899,6 +1022,12 @@ fn split_inline_header(text: &str) -> Option<(DecisionHeader, String)> {
                             | "offer"
                             | "reply_to"
                             | "note"
+                            | "pg"
+                            | "page"
+                            | "ruta"
+                            | "act"
+                            | "action"
+                            | "accion"
                     )
             }
             None => false,
@@ -1042,6 +1171,94 @@ mod tests {
         );
         assert_eq!(cue.intent, "feature");
         assert_eq!(cue.emotion_intensity, 0.9);
+    }
+
+    #[test]
+    fn parses_any_portal_screen_and_one_live_action() {
+        let header =
+            parse_header_line("#V1 i=feature pg=/reports/kardex/ act=buscar:cable_hdmi to=Rosa").unwrap();
+        assert_eq!(header.route.as_deref(), Some("/reports/kardex"));
+        assert_eq!(header.action, Some(DemoAction::SearchProduct { query: "cable hdmi".into() }));
+        let mut cue = DirectorCue {
+            viewer: None,
+            intent: String::new(),
+            speech: "x".into(),
+            emotion: AvatarEmotion::Attentive,
+            emotion_intensity: 0.5,
+            gesture: AvatarGesture::IdleBreath,
+            gaze: GazeTarget::Camera,
+            scene: BroadcastScene::Presenter,
+            actions: vec![],
+            sales_stage: SalesStage::Discovery,
+        };
+        header.into_decision(DecisionSource::Model).apply_to_cue(&mut cue);
+        assert_eq!(
+            cue.actions,
+            vec![
+                DemoAction::OpenRoute { route: "/reports/kardex".into() },
+                DemoAction::SearchProduct { query: "cable hdmi".into() },
+            ]
+        );
+        assert_eq!(cue.scene, BroadcastScene::SoftwareDemo);
+        assert!(cue.validate().is_ok());
+
+        for bad in ["pg=https://evil.example", "pg=//evil", "pg=/a/../users", "pg=/Pos?x=1"] {
+            let header = parse_header_line(&format!("#V1 i=feature {bad}")).unwrap();
+            assert!(header.route.is_none(), "{bad}");
+            assert!(!header.warnings.is_empty(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn streamed_frame_with_screen_and_action_never_leaks_into_speech() {
+        // Regression: the inline-frame detector did not know pg=/act=, so "pg=/pos ..." was spoken aloud.
+        let mut parser = FrameParser::new();
+        let mut spoken = String::new();
+        for chunk in [
+            "#V1 i=reply m=carismatica ",
+            "pg=/persons/customers act=ruc:20131312955 ",
+            "sc=demo st=demo to=Luis o=soft n=consulta_ruc\nSí, Luis. ",
+            "En clientes lo consultas directo.",
+        ] {
+            spoken.push_str(&parser.push(chunk));
+        }
+        spoken.push_str(&parser.finish());
+        assert_eq!(spoken.trim(), "Sí, Luis. En clientes lo consultas directo.");
+        let header = parser.header().unwrap();
+        assert_eq!(header.route.as_deref(), Some("/persons/customers"));
+        assert_eq!(header.action, Some(DemoAction::LookupRucOrDni { number: "20131312955".into() }));
+    }
+
+    #[test]
+    fn live_actions_refuse_private_and_destructive_requests() {
+        assert_eq!(
+            parse_action("ruc:20123456789"),
+            Ok(DemoAction::LookupRucOrDni { number: "20123456789".into() })
+        );
+        assert!(parse_action("ruc:123").is_err());
+        assert!(parse_action("dni:12345678").is_err());
+        for label in ["Eliminar", "anular_comprobante", "Cerrar_sesión", "Pasar_a_producción", "Inhabilitar"] {
+            assert!(parse_action(&format!("clic:{label}")).is_err(), "{label}");
+        }
+        assert_eq!(parse_action("clic:Nuevo"), Ok(DemoAction::ClickText { text: "Nuevo".into() }));
+        assert_eq!(parse_action("tab:Pagos_con_tarjeta"), Ok(DemoAction::OpenTab { label: "Pagos con tarjeta".into() }));
+        assert_eq!(parse_action("venta:adaptador"), Ok(DemoAction::PosSale { query: "adaptador".into() }));
+        assert_eq!(parse_action("pagar"), Ok(DemoAction::PosPay));
+        assert_eq!(parse_action("cerrar"), Ok(DemoAction::CloseDialog));
+        assert_eq!(parse_action("nueva_venta"), Ok(DemoAction::CloseDialog));
+        assert_eq!(parse_action("recorrido"), Ok(DemoAction::StartSystemTour));
+        assert_eq!(
+            parse_action("correo:Rosa.Q@Gmail.com"),
+            Ok(DemoAction::SendReceiptEmail { email: "rosa.q@gmail.com".into() })
+        );
+        assert!(parse_action("correo:rosa").is_err());
+        assert!(parse_action("correo:a@b").is_err());
+        assert_eq!(
+            parse_action("venta:adaptador,cable_hdmi"),
+            Ok(DemoAction::PosSale { query: "adaptador,cable hdmi".into() })
+        );
+        assert!(parse_action("buscar:").is_err());
+        assert!(parse_action("shell:rm").is_err());
     }
 
     #[test]

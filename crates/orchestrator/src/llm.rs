@@ -116,14 +116,28 @@ pub struct ProviderProfile {
 /// Streaming-usage counters reported by the provider (0 when the provider does not report them).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LlmUsage {
+    /// All input tokens of the request, cached ones included.
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
     pub reasoning_tokens: u64,
+    /// Input tokens the provider served from its prompt cache (the unchanged system prompt of every decision).
+    #[serde(default)]
+    pub cached_prompt_tokens: u64,
 }
+
+/// A cached input token costs about a tenth of a fresh one (DeepSeek through OpenCode measured 31x cheaper on a
+/// 7.9k-token prefix; Anthropic and OpenAI bill cache reads at 10%), so it weighs a tenth in the hourly budget.
+const CACHED_TOKEN_WEIGHT_DIVISOR: u64 = 10;
 
 impl LlmUsage {
     pub fn total(&self) -> u64 {
         self.prompt_tokens + self.completion_tokens
+    }
+
+    /// Tokens as they weigh on the hourly budget: fresh input and output in full, cache reads at a tenth.
+    pub fn budget_tokens(&self) -> u64 {
+        let cached = self.cached_prompt_tokens.min(self.prompt_tokens);
+        self.prompt_tokens - cached + cached.div_ceil(CACHED_TOKEN_WEIGHT_DIVISOR) + self.completion_tokens
     }
 }
 
@@ -796,6 +810,11 @@ pub async fn stream_reply(
                         ["reasoning_tokens"]
                         .as_u64()
                         .unwrap_or(usage.reasoning_tokens);
+                    // OpenAI-style `prompt_tokens_details.cached_tokens`, or DeepSeek's native field.
+                    usage.cached_prompt_tokens = reported["prompt_tokens_details"]["cached_tokens"]
+                        .as_u64()
+                        .or_else(|| reported["prompt_cache_hit_tokens"].as_u64())
+                        .unwrap_or(usage.cached_prompt_tokens);
                 }
                 // `reasoning_content` deltas are the model thinking: never spoken
                 value["choices"][0]["delta"]["content"].as_str()
@@ -819,9 +838,15 @@ pub async fn stream_reply(
                     value["delta"]["text"].as_str()
                 }
                 Some("message_start") => {
-                    usage.prompt_tokens = value["message"]["usage"]["input_tokens"]
+                    // Anthropic reports cache reads and writes apart from `input_tokens`.
+                    let reported = &value["message"]["usage"];
+                    let cache_read = reported["cache_read_input_tokens"].as_u64().unwrap_or(0);
+                    let cache_write = reported["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+                    usage.prompt_tokens = reported["input_tokens"]
                         .as_u64()
+                        .map(|fresh| fresh + cache_read + cache_write)
                         .unwrap_or(usage.prompt_tokens);
+                    usage.cached_prompt_tokens = cache_read;
                     usage.completion_tokens = value["message"]["usage"]["output_tokens"]
                         .as_u64()
                         .unwrap_or(usage.completion_tokens);
@@ -1222,8 +1247,19 @@ mod tests {
             prompt_tokens: 1_200,
             completion_tokens: 80,
             reasoning_tokens: 40,
+            cached_prompt_tokens: 0,
         };
         assert_eq!(usage.total(), 1_280);
+        assert_eq!(usage.budget_tokens(), 1_280);
         assert_eq!(LlmUsage::default().total(), 0);
+        // the measured DeepSeek case: 7,808 of 7,888 prompt tokens came from the cache
+        let cached = LlmUsage {
+            prompt_tokens: 7_888,
+            completion_tokens: 5,
+            reasoning_tokens: 0,
+            cached_prompt_tokens: 7_808,
+        };
+        assert_eq!(cached.budget_tokens(), 80 + 781 + 5);
+        assert_eq!(cached.total(), 7_893, "telemetry still shows every token");
     }
 }

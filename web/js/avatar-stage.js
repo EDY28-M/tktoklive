@@ -6,11 +6,12 @@ import { loadHairSpring } from '/js/hair-spring.js';
 import { BodyLanguage, GAZE_TARGETS } from '/js/body-language.js';
 import { enableDualQuaternionSkinning } from '/js/dq-skinning.js';
 import { blendSpeech, mouthChannel, sampleSpeech } from '/js/speech-motion.js';
+import { decodePcm16 } from '/js/voice-stream.js';
 
 // Any GLB that follows the rig contract works here: ARKit-named morph targets (on every mesh that moves),
 // Mixamo-named bones (mixamorigHead, ...) and optional Hair_* spring chains described by /assets/hair_chains.json.
 // Override with ?model=/assets/<file>.glb (same-origin /assets/ paths only).
-const DEFAULT_MODEL_URL = '/assets/valentina_rigged.glb?v=lips-wrists-2';
+const DEFAULT_MODEL_URL = '/assets/valentina_rigged.glb?v=torso-1';
 const HAIR_CHAINS_URL = '/assets/hair_chains.json';
 const BONES = { head: 'mixamorigHead', neck: 'mixamorigNeck', chest: 'mixamorigSpine2', spine: 'mixamorigSpine1' };
 // Per-model articulation gains for the provisional lip and cavity geometry.
@@ -141,18 +142,6 @@ const CAMERA_FRAMING = {
 
 /** Audio buffered before a streamed turn starts playing; absorbs network jitter between chunks. */
 const STREAM_PREROLL_S = 0.3;
-
-/** Little-endian 16-bit PCM (base64) to Web Audio floats. */
-function decodePcm16(base64) {
-  if (!base64) return new Float32Array(0);
-  const bin = atob(base64);
-  const out = new Float32Array(bin.length >> 1);
-  for (let i = 0; i < out.length; i++) {
-    const v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);
-    out[i] = (v & 0x8000 ? v - 0x10000 : v) / 32768;
-  }
-  return out;
-}
 
 function resolveModelUrl(options) {
   if (options.modelUrl) return options.modelUrl;

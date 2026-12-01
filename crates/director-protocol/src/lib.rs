@@ -108,10 +108,76 @@ pub enum SalesStage {
 #[serde(tag = "tool", rename_all = "snake_case")]
 pub enum DemoAction {
     OpenDemoModule { module: DemoModule },
+    /// Any screen of the verified portal route catalog (`knowledge/portal_routes.json`).
+    OpenRoute { route: String },
     SearchProduct { query: String },
     LookupRucOrDni { number: String },
+    /// Opens a tab of the current page by its visible label.
+    OpenTab { label: String },
+    /// Clicks a visible button or link by its text (destructive labels are refused by the brain and the executor).
+    ClickText { text: String },
+    /// POS: searches a product and adds it to the cart, then opens the charge screen.
+    PosSale { query: String },
+    /// POS: confirms the charge on the payment screen (emits a demo receipt against SUNAT beta).
+    PosPay,
+    /// Closes the open dialog: the receipt of a finished POS sale through «Nueva venta» (the POS is left ready for the
+    /// next sale), any other dialog through its close button. It never presses «Enviar» (e-mail / WhatsApp).
+    CloseDialog,
+    /// Receipt dialog of a finished POS sale: types this address in its e-mail field and presses its «Enviar».
+    /// The address must be one a viewer wrote in the chat (checked by the agent); WhatsApp is never used live.
+    SendReceiptEmail { email: String },
+    /// Agent-only: starts the guided tour of the system's main screens (`cognitive_core::tour`). The agent turns it
+    /// into the first stop's route; it is never sent to the portal mirror.
+    StartSystemTour,
+    /// Scrolls the current page.
+    Scroll { down: bool },
     HighlightSelector { selector_key: String },
     ResetDemo,
+}
+
+/// Longest free text a demo action may carry (search terms, tab or button labels).
+pub const MAX_ACTION_TEXT: usize = 64;
+
+/// Normalizes a plain e-mail address (`local@domain.tld`, ASCII, at most 100 characters), or `None`.
+pub fn normalize_email(value: &str) -> Option<String> {
+    let value = value.trim().trim_end_matches(['.', ',', ';', ')']).to_ascii_lowercase();
+    if value.len() > 100 {
+        return None;
+    }
+    let (local, domain) = value.split_once('@')?;
+    let local_ok = !local.is_empty()
+        && local.len() <= 64
+        && !local.starts_with('.')
+        && !local.ends_with('.')
+        && local.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'));
+    let labels: Vec<&str> = domain.split('.').collect();
+    let domain_ok = labels.len() >= 2
+        && labels.iter().all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+        && labels.last().is_some_and(|tld| tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()));
+    (local_ok && domain_ok).then_some(value)
+}
+
+/// First e-mail address written in a text (a viewer's chat comment), normalized.
+pub fn find_email(text: &str) -> Option<String> {
+    text.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '(' | '«' | '»' | '"' | '\''))
+        .filter(|word| word.contains('@'))
+        .find_map(|word| normalize_email(word.trim_start_matches(':')))
+}
+
+/// Whether a route has the shape of a portal path (`/segment/segment`), without query, scheme or traversal.
+pub fn is_route_shape(route: &str) -> bool {
+    route.starts_with('/')
+        && !route.starts_with("//")
+        && route.len() <= 80
+        && !route.contains("..")
+        && route
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '/' | '-' | '_'))
 }
 
 /// Structured instruction emitted by the Commercial Brain LLM for every turn.
@@ -139,6 +205,8 @@ pub enum ValidationError {
     InvalidTaxIdentifier(String),
     #[error("search query exceeds maximum safe length of 64 characters")]
     QueryTooLong,
+    #[error("route {0} is not a portal path")]
+    InvalidRoute(String),
 }
 
 impl DirectorCue {
@@ -160,8 +228,16 @@ impl DirectorCue {
                         return Err(ValidationError::InvalidTaxIdentifier(number.clone()));
                     }
                 }
-                DemoAction::SearchProduct { query } if query.chars().count() > 64 => {
+                DemoAction::SearchProduct { query }
+                | DemoAction::PosSale { query }
+                | DemoAction::OpenTab { label: query }
+                | DemoAction::ClickText { text: query }
+                    if query.chars().count() > MAX_ACTION_TEXT =>
+                {
                     return Err(ValidationError::QueryTooLong);
+                }
+                DemoAction::OpenRoute { route } if !is_route_shape(route) => {
+                    return Err(ValidationError::InvalidRoute(route.clone()));
                 }
                 _ => {}
             }
@@ -172,6 +248,18 @@ impl DirectorCue {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn finds_only_well_formed_email_addresses() {
+        use super::{find_email, normalize_email};
+        assert_eq!(find_email("mi correo es Rosa.Q@Gmail.com, gracias"), Some("rosa.q@gmail.com".into()));
+        assert_eq!(find_email("escríbeme a (luis_88@empresa.com.pe)."), Some("luis_88@empresa.com.pe".into()));
+        assert_eq!(find_email("@valentina hola"), None);
+        assert_eq!(normalize_email("a@b"), None);
+        assert_eq!(normalize_email("x@-bad.com"), None);
+        assert_eq!(normalize_email(".x@ok.com"), None);
+        assert_eq!(normalize_email("javascript:alert(1)@x.com"), None);
+    }
+
     use super::*;
 
     #[test]

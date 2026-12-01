@@ -37,10 +37,11 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Mutex};
 use tracing::{info, warn};
 
-/// Hard speech budget per turn: generous (the model is told to be brief) but bounded against runaway answers.
-const MAX_SPEECH_WORDS: usize = 85;
+/// Speech budget per turn: on a live demo the screen carries the detail, so a turn ends at the first sentence end
+/// past this many words (the model is told to stay around 30).
+const MAX_SPEECH_WORDS: usize = 40;
 /// Absolute ceiling: cut even mid-sentence past this, as a safety valve.
-const HARD_WORD_CEILING: usize = 130;
+const HARD_WORD_CEILING: usize = 60;
 /// How many exchanges of the live thread go into the decision prompt.
 const RECENT_EXCHANGES: usize = 6;
 /// Comments kept in the rolling observation log.
@@ -218,6 +219,14 @@ pub struct AgentState {
     pub current_topic: Option<String>,
     pub current_module: Option<DemoModule>,
     pub current_scene: Option<BroadcastScene>,
+    /// When the screen on the demo browser last changed (agent or operator).
+    pub route_since_unix: Option<u64>,
+    /// Next step of the POS sale being shown on screen, if one is in progress.
+    pub sale_step: Option<cognitive_core::SaleStep>,
+    /// Next stop of the guided system tour (`cognitive_core::tour`), if one is running.
+    pub tour_next: Option<usize>,
+    /// Addresses that already received a demo receipt in this live (each one gets at most one).
+    pub sent_receipt_emails: std::collections::HashSet<String>,
     pub expression: Option<String>,
     pub last_capability: Option<String>,
     pub last_excerpt: Option<String>,
@@ -355,6 +364,20 @@ impl AgentRuntime {
 
     pub fn comments_seen(&self) -> u64 {
         self.comments_seen
+    }
+
+    /// E-mail addresses viewers wrote in recent comments that have not received a demo receipt yet (newest first).
+    /// A receipt is only ever sent to one of these: the model cannot make up or copy an address from anywhere else.
+    pub fn chat_emails(&self) -> Vec<String> {
+        let mut found: Vec<String> = Vec::new();
+        for (_, view) in self.comment_log.iter().rev() {
+            if let Some(email) = director_protocol::find_email(&view.text) {
+                if !self.state.sent_receipt_emails.contains(&email) && !found.contains(&email) {
+                    found.push(email);
+                }
+            }
+        }
+        found
     }
 
     /// Records a sanitized viewer comment in the observation log and in the hybrid memory.
@@ -687,6 +710,15 @@ async fn prepare_turn(state: &Arc<Mutex<AppState>>) -> Option<TurnRequest> {
     if guard.mode == OperatingMode::Paused || guard.deciding || guard.active_job.is_some() {
         return None;
     }
+    // A live action is still running on screen (adding products, charging): the next turn waits for what it really
+    // did, so the voice quotes the real cart, total and receipt instead of guessing.
+    if let Some((_, sent)) = guard.pending_action {
+        if sent.elapsed() < crate::ACTION_RESULT_WAIT {
+            guard.agent.scheduler.set_next_evaluation(now + Duration::from_millis(700));
+            return None;
+        }
+        guard.pending_action = None;
+    }
     let has_comment = !guard.queue.is_empty();
     let operator = std::mem::take(&mut guard.agent.operator_requested);
     if !has_comment {
@@ -704,8 +736,24 @@ async fn prepare_turn(state: &Arc<Mutex<AppState>>) -> Option<TurnRequest> {
             .set_next_evaluation(now + Duration::from_secs(4));
         return None;
     }
-    if guard.agent.scheduler.tokens_exhausted(now) {
-        // the hourly budget is a hard stop: no request is spent, the loop checks again in a minute
+    if let Some(left) = guard.agent.scheduler.tokens_reset_in(now) {
+        // the hourly budget is a hard stop: no request is spent, the loop checks again in a minute. Say so on the
+        // dashboard, otherwise queued comments just look ignored.
+        let used = guard.agent.scheduler.tokens_last_hour(now);
+        let limit = guard.agent.scheduler.config().token_budget_per_hour;
+        let minutes = left.as_secs().div_ceil(60).max(1);
+        let reason = format!(
+            "presupuesto de tokens por hora agotado ({used} de {limit}); vuelve a responder en {minutes} min"
+        );
+        let first = !guard
+            .agent
+            .silence_reason
+            .as_deref()
+            .is_some_and(|previous| previous.starts_with("presupuesto de tokens"));
+        if first {
+            warn!(used, limit, resume_in_min = minutes, queued = guard.queue.len(), "Hourly token budget exhausted: the agent waits");
+        }
+        guard.agent.silence_reason = Some(reason);
         guard
             .agent
             .scheduler
@@ -844,6 +892,10 @@ fn build_perception(state: &mut AppState, trigger: Trigger) -> Perception {
         .turn_audio
         .as_ref()
         .is_some_and(|audio| audio.useful && audio.turn_id == state.turn_seq);
+    // The operator (or anything else) moved the screen away from the POS: that sale is no longer on show.
+    if state.demo_route != "/pos" {
+        state.agent.state.sale_step = None;
+    }
     Perception {
         now_unix,
         live_started_unix: state.live_started_unix,
@@ -868,6 +920,30 @@ fn build_perception(state: &mut AppState, trigger: Trigger) -> Perception {
             .memory()
             .recent_episode_summaries(now_unix, 360, 4),
         current_module: state.agent.state.current_module,
+        current_route: Some(state.demo_route.clone()),
+        current_screen: crate::portal_catalog().describe(&state.demo_route),
+        screen_siblings: crate::portal_catalog()
+            .siblings(&state.demo_route)
+            .into_iter()
+            .take(12)
+            .map(|r| format!("{} {}", r.route, r.label))
+            .collect(),
+        secs_on_screen: state
+            .agent
+            .state
+            .route_since_unix
+            .map(|since| now_unix.saturating_sub(since)),
+        demo_step: state.agent.state.sale_step,
+        tour_next: state.agent.state.tour_next,
+        // Only recent ones: an old cart or receipt is no longer what the audience sees.
+        screen_facts: state
+            .screen_facts
+            .iter()
+            .filter(|(unix, _)| now_unix.saturating_sub(*unix) < 240)
+            .map(|(unix, fact)| {
+                format!("hace {}: {fact}", cognitive_core::duration_es(now_unix.saturating_sub(*unix)))
+            })
+            .collect(),
         current_scene: state
             .agent
             .state
@@ -1034,6 +1110,8 @@ async fn run_agent_turn(state: Arc<Mutex<AppState>>, request: TurnRequest) {
     };
 
     let mut parser = FrameParser::new();
+    // The decision started the guided system tour (`act=recorrido`, consumed by `tour_checked`).
+    let mut tour_started = false;
     let mut chunker = SentenceChunker::default();
     let mut decision: Option<Decision> = None;
     let mut first_pieces: Vec<String> = Vec::new();
@@ -1072,7 +1150,15 @@ async fn run_agent_turn(state: Arc<Mutex<AppState>>, request: TurnRequest) {
 
         if decision.is_none() {
             if let Some(header) = parser.header().cloned() {
-                let candidate = header.into_decision(DecisionSource::Model);
+                let chat_emails = state.lock().await.agent.chat_emails();
+                let candidate = sale_flow_checked(
+                    screen_checked(header.into_decision(DecisionSource::Model), &perception),
+                    &perception,
+                    request.reply.as_ref().map(|reply| reply.raw_question.as_str()),
+                    &chat_emails,
+                );
+                let (candidate, started) = tour_checked(candidate, &perception, request.reply.is_some());
+                tour_started = started;
                 match admit(&state, &candidate, &perception, Instant::now()).await {
                     (Admission::Speak, adjusted) => decision = Some(adjusted),
                     (Admission::Silence(reason), adjusted)
@@ -1123,6 +1209,13 @@ async fn run_agent_turn(state: Arc<Mutex<AppState>>, request: TurnRequest) {
             }
         }
 
+        // The whole reply arrived before a sentence boundary was seen (short answers from reasoning models come in
+        // one burst): its last sentence has no following space to cut at, so it is still in the chunker.
+        if llm_finished && decision.is_some() && first_pieces.is_empty() {
+            if let Some(piece) = chunker.finish().filter(|piece| !llm::is_foreign_script(piece)) {
+                first_pieces.push(piece);
+            }
+        }
         if !first_pieces.is_empty() {
             break Ok(());
         }
@@ -1178,7 +1271,9 @@ async fn run_agent_turn(state: Arc<Mutex<AppState>>, request: TurnRequest) {
     let useful = matches!(
         decision.capability,
         Capability::Explain | Capability::ShowFeature | Capability::Continue
-    ) || decision.module.is_some();
+    ) || decision.module.is_some()
+        || decision.route.is_some()
+        || decision.action.is_some();
     // A queued viewer question speaks as soon as the previous turn ends; the "reading the chat" rest only applies to
     // her own next voluntary intervention, otherwise a second viewer would wait tens of seconds for an answer.
     let rest = if is_question {
@@ -1196,11 +1291,38 @@ async fn run_agent_turn(state: Arc<Mutex<AppState>>, request: TurnRequest) {
     let delay = {
         let mut guard = state.lock().await;
         let now = Instant::now();
-        let delay = guard
-            .agent
-            .scheduler
-            .note_decision(now, &decision, &perception);
+        let left_pos = decision.route.as_deref().is_some_and(|route| route != "/pos")
+            || decision.module.is_some_and(|module| module.tenant_path() != "/pos");
+        let sale_step = cognitive_core::SaleStep::after_turn(
+            perception.demo_step,
+            decision.action.as_ref(),
+            left_pos,
+        );
+        let tour_next = cognitive_core::tour::after_turn(
+            perception.tour_next,
+            decision.route.as_deref(),
+            if tour_started {
+                Some(&director_protocol::DemoAction::StartSystemTour)
+            } else {
+                decision.action.as_ref()
+            },
+        );
+        // The pause after this turn depends on the guided step it leads to (the turn that builds a sale is followed
+        // by the charge within seconds, each tour stop by the next one, not after a quiet stretch).
+        let delay = if sale_step == perception.demo_step && tour_next == perception.tour_next {
+            guard.agent.scheduler.note_decision(now, &decision, &perception)
+        } else {
+            let mut next = perception.clone();
+            next.demo_step = sale_step;
+            next.tour_next = tour_next;
+            guard.agent.scheduler.note_decision(now, &decision, &next)
+        };
         guard.agent.rest_after_turn = delay;
+        guard.agent.state.sale_step = sale_step;
+        guard.agent.state.tour_next = tour_next;
+        if let Some(director_protocol::DemoAction::SendReceiptEmail { email }) = &decision.action {
+            guard.agent.state.sent_receipt_emails.insert(email.clone());
+        }
         guard.agent.last_decision = Some(decision.clone());
         guard.agent.last_decision_unix = Some(cognitive_core::timeutil::unix_now());
         delay
@@ -1332,6 +1454,110 @@ fn say(piece: String, sentence_tx: &mpsc::UnboundedSender<String>, spoken: &mut 
     !(words >= MAX_SPEECH_WORDS && ends_sentence || words >= HARD_WORD_CEILING)
 }
 
+/// Drops a screen that is not in the verified portal catalog, and a screen change to the page already on screen
+/// (re-opening it would reload the page and lose any live demo state such as a POS cart).
+fn screen_checked(mut decision: Decision, perception: &Perception) -> Decision {
+    // Actions that only exist on one screen bring their screen with them (the model sometimes pairs them with an
+    // unrelated module shortcut).
+    let required = match &decision.action {
+        Some(director_protocol::DemoAction::PosSale { .. } | director_protocol::DemoAction::PosPay) => Some("/pos"),
+        Some(director_protocol::DemoAction::LookupRucOrDni { .. }) => Some("/persons/customers"),
+        _ => None,
+    };
+    if let Some(screen) = required {
+        decision.module = None;
+        decision.route = Some(screen.to_string());
+    }
+    if let Some(route) = decision.route.clone() {
+        if !crate::is_allowed_demo_route(&route) {
+            decision.warnings.push(format!("ruta fuera del mapa del portal: {route}"));
+            decision.route = None;
+        } else if perception.current_route.as_deref() == Some(route.as_str()) {
+            decision.route = None;
+        }
+    }
+    // A legacy module shortcut that points at the screen already open would reload it (and drop a POS cart).
+    if let Some(module) = decision.module {
+        if perception.current_route.as_deref() == Some(module.tenant_path()) {
+            decision.module = None;
+        }
+    }
+    decision
+}
+
+/// Keeps a POS sale moving on screen: the receipt stays open while it is explained, a receipt is e-mailed only to an
+/// address a viewer wrote in the chat (once), and a step whose action the model forgot (it narrated the charge but
+/// wrote no `act=pagar`) is performed anyway. A turn that opens another screen is the conversation moving on; a reply
+/// only completes the sale when the viewer's comment carries the e-mail to send the open receipt to.
+fn sale_flow_checked(
+    mut decision: Decision,
+    perception: &Perception,
+    reply: Option<&str>,
+    chat_emails: &[String],
+) -> Decision {
+    use cognitive_core::SaleStep;
+    use director_protocol::DemoAction;
+    let receipt_open = perception.demo_step.is_some_and(SaleStep::receipt_open);
+    if let Some(DemoAction::SendReceiptEmail { email }) = &decision.action {
+        let refused = if !receipt_open {
+            Some("no hay un comprobante abierto")
+        } else if !chat_emails.contains(email) {
+            Some("la dirección no viene de un comentario del chat o ya recibió uno")
+        } else {
+            None
+        };
+        if let Some(reason) = refused {
+            decision.warnings.push(format!("correo no enviado: {reason}"));
+            decision.action = None;
+        }
+    }
+    let Some(step) = perception.demo_step else {
+        return decision;
+    };
+    if step == SaleStep::ExplainReceipt && decision.action == Some(DemoAction::CloseDialog) {
+        decision.action = None;
+        decision.warnings.push("el comprobante se explica antes de cerrarlo".into());
+    }
+    let stays_on_pos = decision.route.is_none() && decision.module.is_none();
+    if decision.action.is_none() && decision.speak && stays_on_pos {
+        let fill = match reply {
+            Some(text) => director_protocol::find_email(text)
+                .filter(|email| receipt_open && chat_emails.contains(email))
+                .map(|email| DemoAction::SendReceiptEmail { email }),
+            None => step.action(),
+        };
+        if let Some(action) = fill {
+            decision.warnings.push(format!("paso de la venta completado: {}", step.code()));
+            decision.action = Some(action);
+        }
+    }
+    decision
+}
+
+/// Runs the guided system tour. `act=recorrido` is agent-only: it becomes the first stop's screen (it never reaches
+/// the portal mirror) and the second value says the tour starts. During the tour, a turn of her own that opens no
+/// screen and does nothing opens the next stop; a reply, another screen or a live action are left alone.
+fn tour_checked(mut decision: Decision, perception: &Perception, is_reply: bool) -> (Decision, bool) {
+    use cognitive_core::tour;
+    if decision.action == Some(director_protocol::DemoAction::StartSystemTour) {
+        decision.action = None;
+        decision.module = None;
+        decision.route = Some(tour::SYSTEM_TOUR[0].route.to_string());
+        return (decision, true);
+    }
+    let Some(next) = perception.tour_next else {
+        return (decision, false);
+    };
+    let idle = decision.route.is_none() && decision.module.is_none() && decision.action.is_none();
+    if idle && decision.speak && !is_reply && perception.demo_step.is_none() {
+        if let Some(route) = tour::next_route(next) {
+            decision.warnings.push(format!("recorrido: se abre la pantalla {route}"));
+            decision.route = Some(route.to_string());
+        }
+    }
+    (decision, false)
+}
+
 /// Fallback decision when the model speaks without the protocol frame.
 fn headerless_decision(request: &TurnRequest, perception: &Perception) -> Decision {
     let capability = if request.reply.is_some() {
@@ -1347,6 +1573,8 @@ fn headerless_decision(request: &TurnRequest, perception: &Perception) -> Decisi
         mood: None,
         energy: 0.6,
         module: None,
+        route: None,
+        action: None,
         scene: None,
         sales_stage: None,
         offer: OfferIntent::None,
@@ -1465,6 +1693,8 @@ async fn respond_with_contingency(
                 director_protocol::DemoAction::OpenDemoModule { module } => Some(*module),
                 _ => None,
             }),
+            route: None,
+            action: None,
             scene: Some(cue.scene),
             sales_stage: Some(cue.sales_stage),
             offer: OfferIntent::None,
@@ -1595,6 +1825,8 @@ async fn contingency_turn(
                 mood: Some(Mood::Carismatica),
                 energy: 0.55,
                 module: None,
+                route: None,
+                action: None,
                 scene: Some(BroadcastScene::Presenter),
                 sales_stage: Some(SalesStage::Discovery),
                 offer: OfferIntent::None,
@@ -1662,7 +1894,14 @@ async fn record_intervention(
     guard
         .agent
         .scheduler
-        .note_tokens(Instant::now(), usage.total());
+        .note_tokens(Instant::now(), usage.budget_tokens());
+    info!(
+        prompt = usage.prompt_tokens,
+        cached = usage.cached_prompt_tokens,
+        output = usage.completion_tokens,
+        budget = usage.budget_tokens(),
+        "LLM token usage"
+    );
     guard.agent.last_latency_ms = latency_ms;
     guard.agent.last_first_token_ms = first_token_ms;
     guard.agent.silence_streak = 0;
@@ -1901,23 +2140,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn headerless_fallback_keeps_the_context_and_is_flagged() {
-        let reply = QueuedQuestion {
-            primary_viewer: "Rosa".into(),
-            additional_viewers: vec!["Luis".into()],
-            raw_question: "¿el kardex controla lotes y vencimientos?".into(),
-            intent: commercial_brain::CommentIntent::HardwareStoreInventory,
-            received_unix: 1,
-        };
-        let request = TurnRequest {
-            job: 1,
-            kind: TurnKind::Reply,
-            reply: Some(reply),
-            trigger: Trigger::NewComment,
-            operator: false,
-        };
-        let live = Perception {
+    fn test_perception() -> Perception {
+        Perception {
             now_unix: 1,
             live_started_unix: 0,
             live_elapsed_secs: 1,
@@ -1937,6 +2161,13 @@ mod tests {
             recent_topics: vec![],
             recently_explained: vec![],
             current_module: Some(DemoModule::InventoryKardex),
+            current_route: None,
+            current_screen: None,
+            screen_siblings: vec![],
+            secs_on_screen: None,
+            demo_step: None,
+            tour_next: None,
+            screen_facts: vec![],
             current_scene: None,
             secs_since_last_offer: None,
             commercial_cooldown_secs: 240,
@@ -1947,7 +2178,107 @@ mod tests {
             viewer_count: None,
             likes: None,
             ai_provider: "test".into(),
+        }
+    }
+
+    fn monologue_request() -> TurnRequest {
+        TurnRequest { job: 1, kind: TurnKind::Monologue, reply: None, trigger: Trigger::IdleTimer, operator: false }
+    }
+
+    fn selling(step: cognitive_core::SaleStep) -> Perception {
+        let mut perception = test_perception();
+        perception.current_module = None;
+        perception.current_route = Some("/pos".into());
+        perception.demo_step = Some(step);
+        perception
+    }
+
+    #[test]
+    fn a_forgotten_sale_step_is_performed_on_her_own_turn() {
+        use cognitive_core::SaleStep;
+        use director_protocol::DemoAction;
+        let plain = || headerless_decision(&monologue_request(), &test_perception());
+        let charge = sale_flow_checked(plain(), &selling(SaleStep::Charge), None, &[]);
+        assert_eq!(charge.action, Some(DemoAction::PosPay));
+        // the receipt stays on screen while it is explained, even if the model asks to close it
+        let mut close = plain();
+        close.action = Some(DemoAction::CloseDialog);
+        let explain = sale_flow_checked(close, &selling(SaleStep::ExplainReceipt), None, &[]);
+        assert_eq!(explain.action, None);
+        // nobody wrote an e-mail: her next turn closes the receipt
+        let waited = sale_flow_checked(plain(), &selling(SaleStep::AwaitEmail), None, &[]);
+        assert_eq!(waited.action, Some(DemoAction::CloseDialog));
+        // a turn that opens another screen ends the sale instead
+        let mut elsewhere = plain();
+        elsewhere.route = Some("/reports/kardex".into());
+        assert_eq!(sale_flow_checked(elsewhere, &selling(SaleStep::Charge), None, &[]).action, None);
+    }
+
+    #[test]
+    fn the_system_tour_opens_one_main_screen_per_turn() {
+        use cognitive_core::tour::SYSTEM_TOUR;
+        use director_protocol::DemoAction;
+        let plain = || headerless_decision(&monologue_request(), &test_perception());
+        // act=recorrido never reaches the mirror: it becomes the first stop
+        let mut start = plain();
+        start.action = Some(DemoAction::StartSystemTour);
+        let (start, started) = tour_checked(start, &test_perception(), true);
+        assert!(started);
+        assert_eq!(start.action, None);
+        assert_eq!(start.route.as_deref(), Some(SYSTEM_TOUR[0].route));
+        // her own turn without a screen opens the next stop
+        let mut touring = test_perception();
+        touring.tour_next = Some(2);
+        let (next, started) = tour_checked(plain(), &touring, false);
+        assert!(!started);
+        assert_eq!(next.route.as_deref(), Some(SYSTEM_TOUR[2].route));
+        // a reply to a viewer is left alone, and so is the closing turn
+        assert_eq!(tour_checked(plain(), &touring, true).0.route, None);
+        touring.tour_next = Some(SYSTEM_TOUR.len());
+        assert_eq!(tour_checked(plain(), &touring, false).0.route, None);
+    }
+
+    #[test]
+    fn a_receipt_is_emailed_only_to_an_address_from_the_chat() {
+        use cognitive_core::SaleStep;
+        use director_protocol::DemoAction;
+        let chat = vec!["rosa@gmail.com".to_string()];
+        let plain = || headerless_decision(&monologue_request(), &test_perception());
+        // Rosa's comment carries her address: the reply sends the open receipt to it
+        let reply = sale_flow_checked(plain(), &selling(SaleStep::AwaitEmail), Some("mándamelo a Rosa@Gmail.com porfa"), &chat);
+        assert_eq!(reply.action, Some(DemoAction::SendReceiptEmail { email: "rosa@gmail.com".into() }));
+        // an address the model made up (or copied from anywhere but the chat) is never sent
+        let mut invented = plain();
+        invented.action = Some(DemoAction::SendReceiptEmail { email: "otro@empresa.com".into() });
+        let invented = sale_flow_checked(invented, &selling(SaleStep::AwaitEmail), None, &chat);
+        assert_ne!(invented.action, Some(DemoAction::SendReceiptEmail { email: "otro@empresa.com".into() }));
+        assert!(invented.warnings.iter().any(|w| w.contains("correo no enviado")));
+        // no receipt on screen: nothing to send
+        let mut early = plain();
+        early.action = Some(DemoAction::SendReceiptEmail { email: "rosa@gmail.com".into() });
+        assert_eq!(sale_flow_checked(early, &selling(SaleStep::Charge), None, &chat).action, Some(DemoAction::PosPay));
+        // a reply without an address does not move the sale
+        let chatter = sale_flow_checked(plain(), &selling(SaleStep::AwaitEmail), Some("qué bonito"), &chat);
+        assert_eq!(chatter.action, None);
+    }
+
+    #[test]
+    fn headerless_fallback_keeps_the_context_and_is_flagged() {
+        let reply = QueuedQuestion {
+            primary_viewer: "Rosa".into(),
+            additional_viewers: vec!["Luis".into()],
+            raw_question: "¿el kardex controla lotes y vencimientos?".into(),
+            intent: commercial_brain::CommentIntent::HardwareStoreInventory,
+            received_unix: 1,
         };
+        let request = TurnRequest {
+            job: 1,
+            kind: TurnKind::Reply,
+            reply: Some(reply),
+            trigger: Trigger::NewComment,
+            operator: false,
+        };
+        let live = test_perception();
         let decision = headerless_decision(&request, &live);
         assert_eq!(decision.source, DecisionSource::ModelPlain);
         assert_eq!(decision.capability, Capability::Reply);
@@ -1991,6 +2322,8 @@ mod tests {
             mood: Some(Mood::Confiada),
             energy: 0.7,
             module: Some(DemoModule::InventoryKardex),
+            route: None,
+            action: None,
             scene: Some(BroadcastScene::SoftwareDemo),
             sales_stage: Some(SalesStage::ProductDemonstration),
             offer: OfferIntent::None,
@@ -2004,6 +2337,7 @@ mod tests {
             prompt_tokens: 900,
             completion_tokens: 120,
             reasoning_tokens: 40,
+            cached_prompt_tokens: 0,
         };
         let telemetry = runtime.telemetry(
             Instant::now(),

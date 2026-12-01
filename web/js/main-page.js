@@ -2,24 +2,15 @@
 // Operator controls live in /config.
 
 import { ValentinaAvatarStage } from '/js/avatar-stage.js';
+import { announceVoicePlayer } from '/js/voice-stream.js';
 
 const DEFAULT_ROUTE = '/dashboard';
 let erpBase = 'http://net.localhost:8080';
-const MODE_LABELS = { automatic: 'Automático', manual: 'Manual', paused: 'Pausado' };
-const MODE_TONES = { automatic: 'is-ok', manual: 'is-warn', paused: 'is-bad' };
 
 const canvas = document.getElementById('avatar-canvas');
 const subtitleEl = document.getElementById('speech-subtitle');
-const expressionEl = document.getElementById('live-expression');
-const sceneEl = document.getElementById('active-scene-label');
-const routeBadge = document.getElementById('active-route-badge');
-const urlPill = document.getElementById('erp-url-pill');
-const openTab = document.getElementById('open-erp-tab');
 const iframe = document.getElementById('erp-live-frame');
-const modeBadge = document.getElementById('live-mode-badge');
-const uptimeEl = document.getElementById('live-uptime');
-const voiceSpec = document.getElementById('voice-spec');
-const arkitBadge = document.getElementById('arkit-ready-badge');
+const soundUnlock = document.getElementById('sound-unlock');
 const providerDot = document.getElementById('provider-dot');
 const providerLabel = document.getElementById('provider-label');
 const providerState = document.getElementById('provider-state');
@@ -27,29 +18,134 @@ const providerState = document.getElementById('provider-state');
 const browserPanel = iframe ? iframe.closest('.system-panel') : null;
 
 // The billing portal sends X-Frame-Options: SAMEORIGIN, so a cross-origin iframe stays blank. The server probes the
-// headers and the page shows a clean fallback instead of a broken frame (OBS can still capture the portal directly).
+// headers; when the portal cannot be embedded the panel shows the live mirror (demo-agent-ts/mirror.ts: a Chromium
+// page on the portal that follows the same route events, streamed as MJPEG). If the mirror is not running the panel
+// says how to start it and keeps retrying.
+const MIRROR_RETRY_MS = 5000;
+
+function mirrorFallback(demo) {
+  const fallback = document.createElement('div');
+  fallback.className = 'vl-embed-fallback';
+  fallback.innerHTML =
+    '<svg class="sys-icon" aria-hidden="true"><use href="/vendor/sunat/images/system-icons.svg#monitor"></use></svg>' +
+    '<h3>Espejo del portal detenido</h3>' +
+    '<p>El portal no permite vista embebida; la vista previa la da el espejo en vivo.</p>' +
+    '<p class="system-field-hint">Inícialo con <code>npm --prefix demo-agent-ts run mirror</code>. Se conecta solo en cuanto arranque.</p>' +
+    '<a class="system-button system-button-primary" href="' + demo.url + (currentRoute || DEFAULT_ROUTE) + '" target="_blank" rel="noopener">Abrir portal en ventana</a>';
+  return fallback;
+}
+
+// The mirror renders the portal at the pane's exact aspect ratio, so the whole page fills the pane with nothing cut
+// off at the bottom or letterboxed at the sides, whatever the screen size. The portal is drawn MIRROR_ZOOM x smaller
+// than the pane (more of the system visible, text like a normal laptop browser, not magnified); the zoom only drifts
+// from that when the mirror's size limits (MIN/MAX below, same as clampViewport in mirror.ts) would break the ratio.
+const MIRROR_ZOOM = 0.85;
+const MIRROR_MIN = { width: 1100, height: 620 };
+const MIRROR_MAX = { width: 2560, height: 1440 };
+
+function mirrorViewportFor(paneWidth, paneHeight) {
+  let zoom = Math.max(MIRROR_ZOOM, paneWidth / MIRROR_MAX.width, paneHeight / MIRROR_MAX.height);
+  zoom = Math.min(zoom, paneWidth / MIRROR_MIN.width, paneHeight / MIRROR_MIN.height);
+  return { width: Math.round(paneWidth / zoom), height: Math.round(paneHeight / zoom) };
+}
+
+// Returns announce(): tell the mirror the pane size. Several studio windows can be open at once (another monitor,
+// the desktop app's browser pane), each with its own pane size, and the mirror only has one viewport. So only the
+// window the operator is actually using drives it: announcements happen on resize / stream (re)connect while the
+// page is visible, and the periodic re-sync (which heals a restarted mirror or a stale size) runs only while the
+// page has focus. Background windows never fight over the size.
+function fitMirrorViewport(host, demo) {
+  let timer = null;
+  let sent = '';
+  const visible = () => document.visibilityState === 'visible';
+  const focused = () => visible() && document.hasFocus();
+  const send = () => {
+    timer = null;
+    if (!visible() || host.clientWidth < 200 || host.clientHeight < 200) return;
+    const { width, height } = mirrorViewportFor(host.clientWidth, host.clientHeight);
+    const key = width + 'x' + height;
+    if (key === sent) return;
+    sent = key;
+    fetch(demo.mirror + '/viewport?width=' + width + '&height=' + height, { method: 'POST' }).catch(() => {
+      sent = ''; // mirror not running yet: retry on the next tick
+    });
+  };
+  const announce = () => { sent = ''; send(); };
+  new ResizeObserver(() => {
+    clearTimeout(timer);
+    timer = setTimeout(send, 350);
+  }).observe(host);
+  window.addEventListener('focus', announce);
+  document.addEventListener('visibilitychange', () => { if (focused()) announce(); });
+  setInterval(() => { if (focused()) announce(); }, MIRROR_RETRY_MS);
+  send();
+  return announce;
+}
+
+function mountMirror(body, demo) {
+  const image = document.createElement('img');
+  image.className = 'vl-browser-frame vl-mirror';
+  image.alt = 'Facturador PRO 4 — demo en vivo';
+  const fallback = mirrorFallback(demo);
+  fallback.hidden = true;
+  const host = document.createElement('div');
+  host.className = 'vl-mirror-host';
+  host.append(image, fallback);
+  body.append(host);
+  const announce = fitMirrorViewport(host, demo);
+  let retry = null;
+  let latestBoot = null; // start id the mirror reports now
+  let streamBoot = null; // start id of the mirror this <img> is streaming from
+
+  const showLive = (live) => {
+    image.hidden = !live;
+    fallback.hidden = live;
+  };
+  const connect = () => {
+    retry = null;
+    streamBoot = latestBoot;
+    image.src = demo.mirror + '/mirror.mjpeg?t=' + Date.now();
+  };
+  const down = () => {
+    showLive(false);
+    if (!retry) retry = setTimeout(connect, MIRROR_RETRY_MS);
+  };
+  const readStatus = () =>
+    fetch(demo.mirror + '/status', { cache: 'no-store' })
+      .then((response) => (response.ok ? response.json() : null))
+      .catch(() => null);
+  // A stream is dead when the mirror restarted (new start id) or counts no viewer at all: a restart ends the MJPEG
+  // response without firing `error`, and the <img> would stay blank (white pane) until a manual reload.
+  const streamIsDead = (status) => image.hidden || status.boot !== streamBoot || status.clients === 0;
+
+  const watch = async () => {
+    const status = await readStatus();
+    if (!status) return down();
+    latestBoot = status.boot ?? null;
+    if (retry || !streamIsDead(status)) return;
+    connect();
+  };
+
+  image.addEventListener('load', () => {
+    announce();
+    showLive(true);
+  });
+  image.addEventListener('error', down);
+  setInterval(watch, MIRROR_RETRY_MS);
+  readStatus().then((status) => {
+    latestBoot = status?.boot ?? null;
+    connect();
+  });
+}
+
 async function configureBrowserPanel() {
   try {
     const response = await fetch('/api/demo');
     const demo = await response.json();
-    if (demo.url) {
-      erpBase = demo.url;
-      urlPill.textContent = demo.url + (currentRoute || DEFAULT_ROUTE);
-      openTab.href = demo.url + (currentRoute || DEFAULT_ROUTE);
-    }
-    if (demo.embeddable) return;
-    if (!browserPanel) return;
-    const fallback = document.createElement('div');
-    fallback.className = 'vl-embed-fallback';
-    fallback.innerHTML =
-      '<svg class="sys-icon" aria-hidden="true"><use href="/vendor/sunat/images/system-icons.svg#monitor"></use></svg>' +
-      '<h3>Vista previa no disponible</h3>' +
-      '<p>' + (demo.reason || 'El portal no permite vista embebida.') + '</p>' +
-      '<p class="system-field-hint">OBS captura esta pantalla directamente; aquí puedes abrirla en otra ventana.</p>' +
-      '<a class="system-button system-button-primary" href="' + demo.url + (currentRoute || DEFAULT_ROUTE) + '" target="_blank" rel="noopener">Abrir portal en ventana</a>';
+    if (demo.url) erpBase = demo.url;
+    if (demo.embeddable || !browserPanel || !demo.mirror) return;
     iframe.remove();
-    const body = browserPanel.querySelector('.vl-browser-body') || browserPanel;
-    body.append(fallback);
+    mountMirror(browserPanel.querySelector('.vl-browser-body') || browserPanel, demo);
   } catch (error) {
     // keep the iframe: the panel is a monitor, not a dependency of the show
   }
@@ -62,12 +158,27 @@ try {
   stage = new ValentinaAvatarStage(canvas, {
     transparent: false,
     enableOrbit: false,
-    onReady: (info) => {
-      arkitBadge.textContent = '3D GLB · ' + info.morphCount + ' morphs';
-    },
   });
 } catch (error) {
-  arkitBadge.textContent = '3D no disponible';
+  // no WebGL: the page still shows the subtitles and the demo browser
+}
+
+// The browser keeps audio blocked until the page gets a click or a key. Until then the stage offers a button, and
+// once the voice can play here this page tells the other tabs (the configuration page with the chat simulator plays
+// the voice itself only while no studio does).
+const audioRunning = () => Boolean(stage && stage.audioCtx && stage.audioCtx.state === 'running');
+if (stage) {
+  stage.audioContext(); // starts right away when the browser already allows audio for this site
+  announceVoicePlayer(audioRunning);
+  if (soundUnlock) {
+    soundUnlock.addEventListener('click', () => {
+      stage.audioContext();
+      soundUnlock.hidden = true;
+    });
+    const refresh = () => { soundUnlock.hidden = audioRunning(); };
+    setInterval(refresh, 1000);
+    setTimeout(refresh, 600);
+  }
 }
 
 const avatar = stage || {
@@ -81,40 +192,7 @@ function syncRoute(routePath) {
   const route = routePath || DEFAULT_ROUTE;
   if (route === currentRoute) return;
   currentRoute = route;
-  const url = erpBase + route;
-  routeBadge.textContent = route;
-  routeBadge.title = url;
-  urlPill.textContent = url;
-  openTab.href = url;
-  if (iframe && iframe.isConnected) iframe.src = url;
-}
-
-function setMode(mode) {
-  if (!mode) return;
-  modeBadge.textContent = MODE_LABELS[mode] || mode;
-  modeBadge.classList.remove('is-ok', 'is-warn', 'is-bad', 'is-muted');
-  modeBadge.classList.add(MODE_TONES[mode] || 'is-muted');
-  const kpi = document.getElementById('kpi-mode');
-  if (kpi) kpi.textContent = MODE_LABELS[mode] || mode;
-}
-
-function setVoice(source) {
-  const model = source.voice_model || 'flux-valentina-es';
-  const speed = Number(source.voice_speed);
-  const expressivity = Number(source.voice_expressivity);
-  const speedLabel = Number.isFinite(speed) ? speed.toFixed(1) + 'x' : '';
-  const expLabel = Number.isFinite(expressivity) ? 'Exp ' + expressivity : '';
-  voiceSpec.textContent = [model, speedLabel, expLabel].filter(Boolean).join(' · ');
-}
-
-function setUptime(seconds) {
-  const value = Math.max(0, Number(seconds) || 0);
-  const minutes = Math.floor(value / 60);
-  const secs = Math.floor(value % 60);
-  uptimeEl.textContent =
-    minutes >= 60
-      ? Math.floor(minutes / 60) + ' h ' + String(minutes % 60).padStart(2, '0') + ' min'
-      : String(minutes).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
+  if (iframe && iframe.isConnected) iframe.src = erpBase + route;
 }
 
 function setProvider(label, state) {
@@ -130,7 +208,6 @@ function setProvider(label, state) {
 
 function applyAgentTelemetry(agent) {
   if (!agent) return;
-  setUptime(agent.live_elapsed_secs);
   setProvider(agent.provider, agent.provider_state);
 }
 
@@ -146,18 +223,11 @@ function applyPacket(packet) {
 
   if (!packet.cue) {
     // /api/state payload when no full turn packet exists yet
-    setMode(packet.mode);
-    if (packet.voice_model !== undefined) setVoice(packet);
     if (packet.active_route) syncRoute(packet.active_route);
     applyAgentTelemetry(packet.agent);
     return;
   }
 
-  setMode(packet.mode);
-  if (packet.voice_model !== undefined) setVoice(packet);
-  const expression = packet.active_expression || packet.cue.emotion;
-  if (expression) expressionEl.textContent = expression;
-  sceneEl.textContent = packet.cue.scene + ' · ' + packet.cue.sales_stage;
   if (packet.cue.speech) subtitleEl.textContent = packet.cue.speech;
   if (packet.active_route) syncRoute(packet.active_route);
   applyAgentTelemetry(packet.agent);

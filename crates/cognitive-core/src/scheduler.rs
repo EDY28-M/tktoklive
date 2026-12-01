@@ -57,7 +57,7 @@ impl Default for SchedulerConfig {
             commercial_cooldown: Duration::from_secs(240),
             llm_calls_per_min: 12,
             llm_min_interval: Duration::from_millis(1_500),
-            token_budget_per_hour: 500_000,
+            token_budget_per_hour: 1_000_000,
             silence_hold: Duration::from_secs(9),
             interruption_max_wait: Duration::from_millis(2_500),
         }
@@ -159,6 +159,9 @@ pub struct SchedulerSnapshot {
     pub calls_limit_per_minute: u32,
     pub tokens_last_hour: u64,
     pub token_limit_per_hour: u64,
+    /// Seconds until the hourly token budget resets (0 while it is not exhausted).
+    #[serde(default)]
+    pub token_reset_in_secs: u64,
     pub next_evaluation_ms: u64,
     pub commercial_cooldown_remaining_secs: u64,
     pub repetitions: u32,
@@ -281,6 +284,15 @@ impl CognitiveScheduler {
         self.tokens_used = self.tokens_used.saturating_add(tokens);
     }
 
+    /// Time until the hourly token window resets, only while the budget is exhausted.
+    pub fn tokens_reset_in(&self, now: Instant) -> Option<Duration> {
+        if !self.tokens_exhausted(now) {
+            return None;
+        }
+        self.tokens_window_start
+            .map(|start| (start + Duration::from_secs(3_600)).saturating_duration_since(now))
+    }
+
     pub fn tokens_exhausted(&self, now: Instant) -> bool {
         match self.tokens_window_start {
             Some(start) if now.saturating_duration_since(start) < Duration::from_secs(3_600) => {
@@ -358,6 +370,16 @@ impl CognitiveScheduler {
             _ => (cfg.idle_min, cfg.idle_max),
         };
         let min_ms = min.as_millis().max(1) as u64;
+        match perception.demo_step {
+            // The receipt waits a while for a viewer to type an e-mail (a comment wakes her up earlier).
+            Some(crate::demo_flow::SaleStep::AwaitEmail) => {
+                return Duration::from_secs(20).max(cfg.idle_after_reply_min);
+            }
+            // A sale in progress on screen: the next step follows after a short pause, not after a quiet stretch.
+            Some(_) => return cfg.idle_after_reply_min,
+            None if perception.tour_next.is_some() => return cfg.idle_after_reply_min,
+            None => {}
+        }
         if !perception.pending_comments.is_empty() {
             // somebody is waiting for an answer: decide as soon as the turn gap allows
             return min;
@@ -432,7 +454,8 @@ impl CognitiveScheduler {
             .iter()
             .chain(perception.pending_comments.iter())
             .any(|comment| comment.importance == Importance::Critical);
-        if self.consecutive >= self.cfg.max_consecutive && !audience_engaged {
+        // A sale shown step by step is one demonstration, not a string of unanswered interventions.
+        if self.consecutive >= self.cfg.max_consecutive && !audience_engaged && !perception.guided_demo() {
             decision.speak = false;
             decision.capability = Capability::Silence;
             decision.intent = "silence".to_string();
@@ -493,6 +516,7 @@ impl CognitiveScheduler {
             calls_limit_per_minute: self.cfg.llm_calls_per_min,
             tokens_last_hour: self.tokens_last_hour(now),
             token_limit_per_hour: self.cfg.token_budget_per_hour,
+            token_reset_in_secs: self.tokens_reset_in(now).map_or(0, |left| left.as_secs()),
             next_evaluation_ms: self
                 .next_evaluation
                 .saturating_duration_since(now)
@@ -543,6 +567,13 @@ mod tests {
             recent_topics: vec![],
             recently_explained: vec![],
             current_module: None,
+            current_route: None,
+            current_screen: None,
+            screen_siblings: vec![],
+            secs_on_screen: None,
+            demo_step: None,
+            tour_next: None,
+            screen_facts: vec![],
             current_scene: None,
             secs_since_last_offer: None,
             commercial_cooldown_secs: 240,
@@ -569,6 +600,8 @@ mod tests {
             mood: Some(Mood::Carismatica),
             energy: 0.7,
             module: None,
+            route: None,
+            action: None,
             scene: None,
             sales_stage: None,
             offer,
@@ -600,6 +633,36 @@ mod tests {
         let with_pending =
             scheduler.idle_delay(&perception(0, 2, Some(700)), IdleKind::AfterMonologue);
         assert_eq!(with_pending, SchedulerConfig::default().idle_min);
+    }
+
+    #[test]
+    fn an_exhausted_token_budget_says_when_it_resets() {
+        let now = Instant::now();
+        let mut scheduler = CognitiveScheduler::new(SchedulerConfig::default(), now);
+        assert_eq!(scheduler.tokens_reset_in(now), None);
+        scheduler.note_tokens(now, SchedulerConfig::default().token_budget_per_hour);
+        let later = now + Duration::from_secs(600);
+        assert_eq!(scheduler.tokens_reset_in(later), Some(Duration::from_secs(3_000)));
+        assert_eq!(scheduler.snapshot(later).token_reset_in_secs, 3_000);
+        assert_eq!(scheduler.tokens_reset_in(now + Duration::from_secs(3_601)), None);
+    }
+
+    #[test]
+    fn a_sale_in_progress_moves_on_quickly_and_past_the_consecutive_cap() {
+        let now = Instant::now();
+        let mut scheduler = CognitiveScheduler::new(SchedulerConfig::default(), now);
+        let mut selling = perception(0, 0, Some(700));
+        selling.demo_step = Some(crate::demo_flow::SaleStep::Charge);
+        let delay = scheduler.idle_delay(&selling, IdleKind::AfterMonologue);
+        assert_eq!(delay, SchedulerConfig::default().idle_after_reply_min);
+        scheduler.consecutive = SchedulerConfig::default().max_consecutive;
+        let mut candidate = decision(Capability::ShowFeature, OfferIntent::None);
+        assert_eq!(scheduler.admit(now, &mut candidate, &selling), Admission::Speak);
+        let mut idle = decision(Capability::ShowFeature, OfferIntent::None);
+        assert!(matches!(
+            scheduler.admit(now, &mut idle, &perception(0, 0, Some(700))),
+            Admission::Silence(_)
+        ));
     }
 
     #[test]

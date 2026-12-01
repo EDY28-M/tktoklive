@@ -79,7 +79,20 @@ pub struct BroadcastTurnPacket {
     /// Operational telemetry of the cognitive loop (intent, memory, tokens, provider state).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentTelemetry>,
+    /// Screen event that already carried this turn's route and live actions to the portal mirror (it must not run
+    /// them a second time).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_seq: Option<u64>,
 }
+
+/// Longest the voice waits for the portal mirror to show the turn's new screen (pages are usable in ~0.2-0.6 s).
+const SCREEN_WAIT: Duration = Duration::from_millis(1500);
+/// A mirror that has not reported for this long is treated as stopped: the voice no longer waits for it.
+const MIRROR_STALE: Duration = Duration::from_secs(90);
+/// Live action results kept for the perception (the latest steps of the demo on screen).
+const SCREEN_FACTS: usize = 6;
+/// Longest the next decision waits for the result of a live action still running on screen.
+pub const ACTION_RESULT_WAIT: Duration = Duration::from_secs(20);
 
 /// One slice of a streamed turn: raw `linear16` mono PCM plus the ARKit frames for (roughly) the same span.
 /// Frame times are relative to the start of the turn, in the same clock as the concatenated audio.
@@ -162,6 +175,15 @@ pub struct AppState {
     pub reasoning: Option<ReasoningEffort>,
     /// Demo route currently requested by the show (agent decision or operator).
     pub demo_route: String,
+    /// Screen handshake with the portal mirror: sequence of the last screen sent, the last one it reported ready,
+    /// and when it last reported (a mirror that has not reported recently is not waited for).
+    pub screen_seq: u64,
+    pub screen_ready: tokio::sync::watch::Sender<u64>,
+    pub mirror_seen: Option<Instant>,
+    /// What the latest live actions really did on screen, as the mirror read it back (newest last).
+    pub screen_facts: std::collections::VecDeque<(u64, String)>,
+    /// Screen event whose live actions are still running (seq, sent at): the next decision waits for their result.
+    pub pending_action: Option<(u64, Instant)>,
     /// Short-lived cache of the provider model catalogs (configuration page).
     pub models_cache: std::collections::HashMap<String, (Instant, serde_json::Value)>,
 }
@@ -169,6 +191,9 @@ pub struct AppState {
 impl AppState {
     /// Records which demo route is on screen (agent decision or operator command).
     pub fn set_demo_route(&mut self, route: &str) {
+        if self.demo_route != route {
+            self.agent.state.route_since_unix = Some(cognitive_core::timeutil::unix_now());
+        }
         self.demo_route = route.to_string();
         if let Some(packet) = self.last_packet.as_mut() {
             packet.active_route = route.to_string();
@@ -250,10 +275,71 @@ fn demo_base_url() -> String {
         .to_string()
 }
 
+/// Live MJPEG mirror of the demo portal (`demo-agent-ts/mirror.ts`), shown when the portal cannot be embedded.
+fn demo_mirror_url() -> String {
+    env::var("DEMO_MIRROR_URL")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| value.starts_with("http://") || value.starts_with("https://"))
+        .unwrap_or_else(|| "http://127.0.0.1:7879".to_string())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Starts the portal mirror (`demo-agent-ts/mirror.ts`) next to the orchestrator so the live page shows the portal
+/// without a manual step. Skipped when `DEMO_MIRROR_AUTOSTART=0`, when `DEMO_MIRROR_URL` points elsewhere than
+/// this machine, when dependencies are not installed or when something already listens on the mirror port.
+async fn spawn_portal_mirror() -> Option<tokio::process::Child> {
+    if env::var("DEMO_MIRROR_AUTOSTART").is_ok_and(|v| v.trim() == "0") {
+        return None;
+    }
+    let url = demo_mirror_url();
+    let local_port = ["http://127.0.0.1:", "http://localhost:"]
+        .iter()
+        .find_map(|prefix| url.strip_prefix(prefix))
+        .and_then(|port| port.parse::<u16>().ok());
+    let Some(port) = local_port else {
+        info!(mirror = %url, "Portal mirror is external; not starting a local one");
+        return None;
+    };
+    let dir = env::var("DEMO_AGENT_DIR").unwrap_or_else(|_| "demo-agent-ts".to_string());
+    if !std::path::Path::new(&dir).join("node_modules").is_dir() {
+        warn!(dir = %dir, "Portal mirror not started: run `npm --prefix {dir} install` first");
+        return None;
+    }
+    if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+        info!(port, "Portal mirror already running");
+        return None;
+    }
+    let log_path = env::var("DEMO_MIRROR_LOG").unwrap_or_else(|_| ".valentina/mirror.log".to_string());
+    let log = std::fs::OpenOptions::new().create(true).append(true).open(&log_path).ok()?;
+    let log_err = log.try_clone().ok()?;
+    match tokio::process::Command::new("node")
+        .arg("mirror.ts")
+        .current_dir(&dir)
+        .env("DEMO_MIRROR_PORT", port.to_string())
+        .stdin(std::process::Stdio::null())
+        .stdout(log)
+        .stderr(log_err)
+        .kill_on_drop(true)
+        .spawn()
+    {
+        Ok(child) => {
+            info!(port, log = %log_path, "Portal mirror started");
+            Some(child)
+        }
+        Err(e) => {
+            warn!(error = %e, "Portal mirror failed to start (is `node` on PATH?)");
+            None
+        }
+    }
+}
+
 /// Whether the demo portal allows being embedded in the live page. Laravel sends `X-Frame-Options: SAMEORIGIN`,
-/// which makes a cross-origin iframe render blank: the page then shows a clean fallback instead of a broken frame.
+/// which makes a cross-origin iframe render blank: the page then shows the live mirror instead.
 async fn demo_embeddability() -> serde_json::Value {
     let url = demo_base_url();
+    let mirror = demo_mirror_url();
     let output = tokio::process::Command::new("curl")
         .args(["-sSI", "--max-time", "3", &url])
         .stdin(std::process::Stdio::null())
@@ -273,6 +359,7 @@ async fn demo_embeddability() -> serde_json::Value {
             let embeddable = frame_option.is_none() && !csp_blocks;
             serde_json::json!({
                 "url": url,
+                "mirror": mirror,
                 "reachable": output.status.success() || !output.stdout.is_empty(),
                 "embeddable": embeddable,
                 "frame_option": frame_option,
@@ -281,6 +368,7 @@ async fn demo_embeddability() -> serde_json::Value {
         }
         Err(error) => serde_json::json!({
             "url": url,
+            "mirror": mirror,
             "reachable": false,
             "embeddable": false,
             "frame_option": serde_json::Value::Null,
@@ -514,7 +602,9 @@ pub fn is_allowed_demo_route(route: &str) -> bool {
         DemoModule::EcommerceStore,
     ];
     let clean = route.split('?').next().unwrap_or(route);
-    clean == "/dashboard" || MODULES.iter().any(|module| module.tenant_path() == clean)
+    clean == "/dashboard"
+        || MODULES.iter().any(|module| module.tenant_path() == clean)
+        || portal_catalog().contains(clean)
 }
 
 /// Resolves a static asset URL path strictly under `web/{css,js,vendor,assets}/...`, rejecting any traversal.
@@ -591,6 +681,27 @@ pub(crate) fn finish_job(guard: &mut AppState, job: u64) {
     }
 }
 
+/// Verified route catalog of the demo portal (`knowledge/portal_routes.json`, built by
+/// `demo-agent-ts/crawl_routes.ts`). Loaded once; an absent or broken file leaves only the legacy modules.
+pub fn portal_catalog() -> &'static cognitive_core::PortalCatalog {
+    static PORTAL: std::sync::OnceLock<cognitive_core::PortalCatalog> = std::sync::OnceLock::new();
+    PORTAL.get_or_init(|| {
+        let loaded = std::fs::read_to_string("knowledge/portal_routes.json")
+            .map_err(|e| e.to_string())
+            .and_then(|json| cognitive_core::PortalCatalog::from_json(&json).map_err(|e| e.to_string()));
+        match loaded {
+            Ok(catalog) => {
+                info!(routes = catalog.routes.len(), "Portal route catalog loaded");
+                catalog
+            }
+            Err(error) => {
+                warn!(%error, "Portal route catalog missing; only the main modules can be shown");
+                cognitive_core::PortalCatalog::default()
+            }
+        }
+    })
+}
+
 /// Reads the verified knowledge base the model answers from.
 pub fn load_knowledge_prompt(commercial: &CommercialConfig) -> String {
     let docs: Vec<(&str, String)> = ["producto", "funcionalidades", "migracion_y_planes"]
@@ -604,7 +715,7 @@ pub fn load_knowledge_prompt(commercial: &CommercialConfig) -> String {
         })
         .collect();
     let refs: Vec<(&str, &str)> = docs.iter().map(|(n, b)| (*n, b.as_str())).collect();
-    build_system_prompt(commercial, &refs)
+    build_system_prompt(commercial, &refs, &portal_catalog().render_es())
 }
 
 /// Executes a turn with an already complete speech (operator previews and contingencies): validates the cue,
@@ -670,16 +781,65 @@ pub(crate) async fn begin_turn(
         )
     };
 
+    // A turn without a screen change keeps the current screen: going back to the dashboard on every turn made the
+    // demo jump between unrelated pages.
+    let current_route = state.lock().await.demo_route.clone();
     let active_route = cue
         .actions
         .iter()
         .find_map(|a| match a {
+            director_protocol::DemoAction::OpenRoute { route } => Some(route.clone()),
             director_protocol::DemoAction::OpenDemoModule { module } => {
                 Some(module.tenant_path().to_string())
             }
             _ => None,
         })
-        .unwrap_or_else(|| "/dashboard".to_string());
+        .unwrap_or(if current_route.is_empty() { "/dashboard".to_string() } else { current_route.clone() });
+
+    // Screen first, voice second: the portal mirror opens the turn's screen (and starts its live action) before the
+    // first word is heard, so Valentina never talks about a page that is not on screen yet.
+    let live_actions: Vec<director_protocol::DemoAction> = cue
+        .actions
+        .iter()
+        .filter(|a| {
+            !matches!(
+                a,
+                director_protocol::DemoAction::OpenRoute { .. }
+                    | director_protocol::DemoAction::OpenDemoModule { .. }
+            )
+        })
+        .cloned()
+        .collect();
+    let screen_changes = active_route != current_route;
+    let screen_seq = if screen_changes || !live_actions.is_empty() {
+        let (seq, mut ready, mirror_alive) = {
+            let mut guard = state.lock().await;
+            guard.screen_seq += 1;
+            let seq = guard.screen_seq;
+            let alive = guard.mirror_seen.is_some_and(|seen| seen.elapsed() < MIRROR_STALE);
+            if alive && !live_actions.is_empty() {
+                guard.pending_action = Some((seq, Instant::now()));
+            }
+            let event = serde_json::json!({
+                "kind": "screen",
+                "seq": seq,
+                "route": active_route,
+                "actions": live_actions,
+            });
+            let _ = guard.event_tx.send(event.to_string());
+            (seq, guard.screen_ready.subscribe(), alive)
+        };
+        if mirror_alive && screen_changes {
+            let started = Instant::now();
+            let shown = tokio::time::timeout(SCREEN_WAIT, ready.wait_for(|done| *done >= seq))
+                .await
+                .is_ok();
+            info!(seq, route = %active_route, shown, waited_ms = started.elapsed().as_millis() as u64, "Screen before voice");
+        }
+        Some(seq)
+    } else {
+        None
+    };
 
     let base_smile = match cue.emotion {
         AvatarEmotion::Friendly | AvatarEmotion::Enthusiastic => 0.42,
@@ -716,6 +876,7 @@ pub(crate) async fn begin_turn(
         turn_id: 0,
         streaming,
         agent: Some(telemetry),
+        screen_seq,
     };
 
     // The cue goes out first (same broadcast channel, so SSE clients see it before any chunk of this turn).
@@ -1510,6 +1671,52 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
             };
             write_response(&mut stream, status_text, "application/json", &out).await;
         }
+        ("POST", "/api/demo/ready") => {
+            // The portal mirror reports that a screen is on show (seq > 0) or that it is alive (seq 0).
+            #[derive(Deserialize)]
+            struct ScreenReady {
+                #[serde(default)]
+                seq: u64,
+            }
+            let ready = serde_json::from_slice::<ScreenReady>(&body_bytes).map(|r| r.seq).unwrap_or(0);
+            {
+                let mut guard = state.lock().await;
+                guard.mirror_seen = Some(Instant::now());
+                if ready > 0 {
+                    guard.screen_ready.send_modify(|done| *done = (*done).max(ready));
+                }
+            }
+            write_response(&mut stream, "200 OK", "application/json", b"{\"ok\":true}").await;
+        }
+        ("POST", "/api/demo/result") => {
+            // The portal mirror reports what a live action really did (cart, totals, receipt number, or failure).
+            #[derive(Deserialize)]
+            struct ActionResult {
+                #[serde(default)]
+                seq: u64,
+                #[serde(default)]
+                ok: bool,
+                #[serde(default)]
+                result: String,
+            }
+            if let Ok(report) = serde_json::from_slice::<ActionResult>(&body_bytes) {
+                // Loopback-only service, but the text still reaches the prompt: keep it plain and short.
+                let text = cognitive_core::perception::sanitize_untrusted(&report.result, 400);
+                let mut guard = state.lock().await;
+                guard.mirror_seen = Some(Instant::now());
+                if !text.is_empty() {
+                    let fact = if report.ok { text } else { format!("no salió bien: {text}") };
+                    guard.screen_facts.push_back((unix_now(), fact));
+                    while guard.screen_facts.len() > SCREEN_FACTS {
+                        guard.screen_facts.pop_front();
+                    }
+                }
+                if guard.pending_action.is_some_and(|(seq, _)| report.seq >= seq) {
+                    guard.pending_action = None;
+                }
+            }
+            write_response(&mut stream, "200 OK", "application/json", b"{\"ok\":true}").await;
+        }
         ("POST", "/api/route") => {
             let Ok(request) = serde_json::from_slice::<RouteChangeRequest>(&body_bytes) else {
                 write_response(
@@ -1631,6 +1838,7 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
                                 turn_id: 0,
                                 streaming: false,
                                 agent: None,
+                                screen_seq: None,
                             });
                     pkt.active_expression = Some(expr_key);
                     pkt.cue.emotion = emotion;
@@ -1654,7 +1862,7 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
         ("POST", "/api/comment") => {
             if let Ok(req) = serde_json::from_slice::<IncomingCommentRequest>(&body_bytes) {
                 let now_unix = unix_now();
-                let (accepted, queued) = {
+                let (accepted, queued, budget_wait) = {
                     let mut guard = state.lock().await;
                     let comment_id = format!("c-{}", guard.agent.comments_seen() + 1);
                     let accepted = guard.queue.push_comment(LiveComment {
@@ -1669,7 +1877,9 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
                             .observe_comment(now_unix, &req.username, &req.text);
                         guard.notify_agent(AgentEvent::CommentArrived);
                     }
-                    (accepted, guard.queue.len())
+                    // The hourly token budget is spent: the comment waits in the queue until it resets.
+                    let budget_wait = guard.agent.scheduler.tokens_reset_in(Instant::now());
+                    (accepted, guard.queue.len(), budget_wait)
                 };
                 if !accepted {
                     let err_body = serde_json::to_vec(&serde_json::json!({
@@ -1690,6 +1900,8 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<AppState>>) 
                 let out = serde_json::to_vec(&serde_json::json!({
                     "accepted": true,
                     "queued": queued,
+                    "budget_exhausted": budget_wait.is_some(),
+                    "resume_in_secs": budget_wait.map_or(0, |left| left.as_secs()),
                 }))
                 .unwrap_or_default();
                 write_response(&mut stream, "200 OK", "application/json", &out).await;
@@ -1877,6 +2089,11 @@ pub async fn run() {
         settings_path,
         reasoning,
         demo_route: "/dashboard".to_string(),
+        screen_seq: 0,
+        screen_ready: tokio::sync::watch::channel(0).0,
+        mirror_seen: None,
+        screen_facts: std::collections::VecDeque::new(),
+        pending_action: None,
         models_cache: std::collections::HashMap::new(),
     }));
 
@@ -1897,6 +2114,9 @@ pub async fn run() {
         .await
         .expect("failed to bind orchestrator HTTP port");
     info!(address = %bind_addr, "Valentina AI Presenter Studio & Control Center listening");
+
+    // Held for the life of the server: dropping it (the orchestrator exiting cleanly) stops the mirror.
+    let _portal_mirror = spawn_portal_mirror().await;
 
     loop {
         match listener.accept().await {
@@ -2035,6 +2255,11 @@ mod tests {
             settings_path: PathBuf::from(".valentina/config.json"),
             reasoning: None,
             demo_route: "/dashboard".to_string(),
+        screen_seq: 0,
+        screen_ready: tokio::sync::watch::channel(0).0,
+        mirror_seen: None,
+        screen_facts: std::collections::VecDeque::new(),
+        pending_action: None,
             models_cache: std::collections::HashMap::new(),
         };
         assert_eq!(

@@ -14,10 +14,12 @@ html.dashboard-system .vl-dashboard {
 
 html.dashboard-system .vl-live-grid {
   display: grid;
-  grid-template-columns: minmax(300px, 420px) minmax(0, 1fr);
+  grid-template-columns: clamp(200px, 15vw, 290px) minmax(0, 1fr);
   gap: var(--sys-gap);
   align-items: stretch;
-  min-height: calc(100vh - var(--sys-header-h) - 150px);
+  /* only the page padding is left above the grid: no page heading on the live page */
+  height: calc(100vh - var(--sys-header-h) - 56px);
+  min-height: 500px;
 }
 
 html.dashboard-system .vl-live-grid > .system-panel {
@@ -123,6 +125,33 @@ html.dashboard-system .vl-stage-bottom {
   gap: 8px;
   padding: 40px 14px 14px;
   background: linear-gradient(0deg, rgba(6, 10, 22, 0.94) 0%, rgba(6, 10, 22, 0) 100%);
+}
+
+/* Shown only while the browser still blocks audio on this page: one click lets Valentina be heard. */
+html.dashboard-system .vl-sound-unlock {
+  position: absolute;
+  z-index: 4;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 22px;
+  background: #2f4fe0;
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+}
+
+html.dashboard-system .vl-sound-unlock:hover,
+html.dashboard-system .vl-sound-unlock:focus-visible {
+  background: #2440c4;
+  outline: 2px solid #fff;
+  outline-offset: 2px;
 }
 
 html.dashboard-system .vl-overlay-chip {
@@ -648,6 +677,27 @@ html.dashboard-system .vl-embed-fallback {
   color: var(--sys-ink2);
 }
 
+html.dashboard-system .vl-embed-fallback[hidden],
+html.dashboard-system .vl-mirror[hidden] {
+  display: none;
+}
+
+/* live portal mirror (MJPEG): whole page visible, anchored at the top like the real browser */
+html.dashboard-system .vl-mirror {
+  display: block;
+  height: 100%;
+  object-fit: contain;
+  object-position: top center;
+  background: var(--sys-inset);
+}
+
+html.dashboard-system .vl-embed-fallback code {
+  font-size: 13px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.06);
+}
+
 html.dashboard-system .vl-embed-fallback .sys-icon {
   width: 44px;
   height: 44px;
@@ -1041,4 +1091,67 @@ html.dashboard-system .vl-tab-panel[data-tab="ritmo"] .system-panel {
 
 html.dashboard-system .vl-tab-panel[data-tab="ritmo"] .system-panel:last-of-type {
   margin-bottom: 0;
+}
+
+/* ======================================================= live page: big portal, compact presenter
+ * The portal pane takes every pixel left over; the mirror renders the portal at the pane's own size (the studio
+ * reports it to the mirror) so the whole page is visible without letterbox bars. The 3D presenter is a small card.
+ */
+html.dashboard-system .vl-live-grid > .system-panel:first-child {
+  align-self: start;
+}
+
+html.dashboard-system .vl-live-grid .vl-stage-wrap {
+  flex: none;
+}
+
+html.dashboard-system .vl-live-grid .vl-stage {
+  width: min(100%, calc((100vh - var(--sys-header-h) - 56px) * 9 / 16));
+  height: auto;
+  max-height: none;
+}
+
+html.dashboard-system .vl-mirror-host {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  background: var(--sys-inset);
+}
+
+html.dashboard-system .vl-mirror-host .vl-mirror {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: top center;
+}
+
+@media (max-width: 1180px) {
+  html.dashboard-system .vl-live-grid {
+    height: auto;
+  }
+
+  html.dashboard-system .vl-live-grid > .system-panel:first-child {
+    max-width: 300px;
+  }
+
+  html.dashboard-system .vl-mirror-host {
+    min-height: 60vh;
+  }
+}
+
+/* the presenter card is narrow: keep its header on one line */
+html.dashboard-system .vl-live-grid > .system-panel:first-child .vl-panel-head .system-badge {
+  display: none;
+}
+
+html.dashboard-system .vl-live-grid > .system-panel:first-child .system-panel-title {
+  white-space: nowrap;
+}
+
+/* live page: use the full width of the screen (the config page keeps its centered column) */
+html.dashboard-system .vl-dashboard:has(.vl-live-grid) {
+  max-width: none;
 }

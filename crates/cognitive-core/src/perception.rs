@@ -126,6 +126,24 @@ pub struct Perception {
     /// Things Valentina already explained recently: answering the same question again must be shorter.
     pub recently_explained: Vec<String>,
     pub current_module: Option<DemoModule>,
+    /// Catalog route on screen, its description and the other pages of the same module (to explain page by page).
+    #[serde(default)]
+    pub current_route: Option<String>,
+    #[serde(default)]
+    pub current_screen: Option<String>,
+    #[serde(default)]
+    pub screen_siblings: Vec<String>,
+    #[serde(default)]
+    pub secs_on_screen: Option<u64>,
+    /// Next step of a POS sale in progress on screen (a sale is shown over several turns).
+    #[serde(default)]
+    pub demo_step: Option<crate::demo_flow::SaleStep>,
+    /// Next stop of the guided system tour (`crate::tour::SYSTEM_TOUR`; its length = the closing turn), if one runs.
+    #[serde(default)]
+    pub tour_next: Option<usize>,
+    /// What the latest live actions really did on screen, read back from the portal ("hace 8 s: carrito: ...").
+    #[serde(default)]
+    pub screen_facts: Vec<String>,
     pub current_scene: Option<String>,
     pub secs_since_last_offer: Option<u64>,
     pub commercial_cooldown_secs: u64,
@@ -141,6 +159,11 @@ pub struct Perception {
 }
 
 impl Perception {
+    /// A guided demonstration is running on screen (a sale or the system tour): its steps follow each other closely.
+    pub fn guided_demo(&self) -> bool {
+        self.demo_step.is_some() || self.tour_next.is_some()
+    }
+
     /// Renders the perception block for the decision prompt.
     pub fn render(&self) -> String {
         let mut out = String::with_capacity(1400);
@@ -251,7 +274,22 @@ impl Perception {
         }
         out.push('\n');
 
-        if let Some(module) = self.current_module {
+        if let Some(route) = &self.current_route {
+            out.push_str(&format!("PANTALLA: {route}"));
+            if let Some(screen) = &self.current_screen {
+                out.push_str(&format!(" — {screen}"));
+            }
+            if let Some(secs) = self.secs_on_screen {
+                out.push_str(&format!(", abierta hace {}", duration_es(secs)));
+            }
+            out.push('.');
+            if !self.screen_siblings.is_empty() {
+                out.push_str(&format!(
+                    " Otras páginas de este módulo: {}.",
+                    self.screen_siblings.join(" · ")
+                ));
+            }
+        } else if let Some(module) = self.current_module {
             out.push_str(&format!(
                 "PANTALLA: módulo {} ({}).",
                 crate::decision::module_code(module),
@@ -271,6 +309,22 @@ impl Perception {
             });
         }
         out.push('\n');
+        if !self.screen_facts.is_empty() {
+            out.push_str(
+                "LO QUE PASÓ EN PANTALLA (leído del sistema, es lo que ve la audiencia; los productos, precios, totales y números de comprobante que digas salen de aquí, nunca inventes otros):\n",
+            );
+            for fact in &self.screen_facts {
+                out.push_str(&format!("- {fact}\n"));
+            }
+        }
+        if let Some(next) = self.tour_next {
+            out.push_str(&crate::tour::guidance_es(next));
+            out.push('\n');
+        }
+        if let Some(step) = self.demo_step {
+            out.push_str(step.guidance_es());
+            out.push_str(" Termina la venta antes de cambiar de pantalla, salvo que alguien pida otra cosa.\n");
+        }
 
         match self.secs_since_last_offer {
             Some(secs) if secs < self.commercial_cooldown_secs => out.push_str(&format!(
@@ -301,8 +355,7 @@ impl Perception {
         }
 
         out.push_str(&format!(
-            "HERRAMIENTAS DISPONIBLES: módulos de demostración ({}), expresiones ({}), gestos, mirada, escenas, silencio. Nada de shell, navegación libre ni código.\n",
-            crate::decision::ALL_MODULE_CODES.len(),
+            "HERRAMIENTAS DISPONIBLES: cualquier pantalla del MAPA DEL PORTAL (pg=), una acción en vivo por turno (act=: buscar, ruc, tab, clic, venta, pagar, correo, cerrar, recorrido, bajar, subir), expresiones ({}), gestos, mirada, escenas, silencio. Nada de shell, enlaces externos ni código.\n",
             crate::decision::Mood::ALL.len()
         ));
         match (self.viewer_count, self.likes) {
@@ -554,6 +607,13 @@ mod tests {
             recent_topics: vec!["excel".into(), "precios".into()],
             recently_explained: vec!["kardex de inventario a Rosa".into()],
             current_module: Some(DemoModule::InventoryKardex),
+            current_route: None,
+            current_screen: None,
+            screen_siblings: vec![],
+            secs_on_screen: None,
+            demo_step: None,
+            tour_next: None,
+            screen_facts: vec![],
             current_scene: Some("demo".into()),
             secs_since_last_offer: Some(400),
             commercial_cooldown_secs: 240,
@@ -571,6 +631,16 @@ mod tests {
             likes: None,
             ai_provider: "opencode/deepseek-v4.1-flash".into(),
         }
+    }
+
+    #[test]
+    fn renders_what_really_happened_on_screen() {
+        let mut live = perception();
+        live.screen_facts = vec!["hace 8 s: pantalla de cobro abierta, carrito: 1 × Cable HDMI (S/ 24.90); total a cobrar S/ 24.90".into()];
+        let text = live.render();
+        assert!(text.contains("LO QUE PASÓ EN PANTALLA"));
+        assert!(text.contains("total a cobrar S/ 24.90"));
+        assert!(!perception().render().contains("LO QUE PASÓ EN PANTALLA"));
     }
 
     #[test]

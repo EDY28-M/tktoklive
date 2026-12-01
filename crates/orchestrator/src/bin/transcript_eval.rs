@@ -240,6 +240,13 @@ impl Harness {
                 .memory()
                 .recent_episode_summaries(now_unix, 360, 4),
             current_module: None,
+            current_route: None,
+            current_screen: None,
+            screen_siblings: vec![],
+            secs_on_screen: None,
+            demo_step: None,
+            tour_next: None,
+            screen_facts: vec![],
             current_scene: None,
             secs_since_last_offer: self
                 .memory

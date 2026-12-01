@@ -338,7 +338,7 @@ All variables live in `.env` (git-ignored); `.env.example` documents every one. 
 | `VALENTINA_MAX_CONSECUTIVE`, `VALENTINA_CONSECUTIVE_COOLDOWN_SECS` | Consecutive-intervention cap (7) and forced pause (18) |
 | `VALENTINA_SILENCE_HOLD_SECS` | Base hold after a silence decision (escalates ×2 up to 60 s) |
 | `VALENTINA_INTERRUPT_MAX_WAIT_SECS` | Longest wait for a sentence boundary when cutting a monologue (2.5) |
-| `VALENTINA_LLM_CALLS_PER_MIN`, `VALENTINA_LLM_MIN_INTERVAL_SECS`, `VALENTINA_TOKEN_BUDGET_HOUR` | Model rate and budget guards (12 / 1.5 / 500k) |
+| `VALENTINA_LLM_CALLS_PER_MIN`, `VALENTINA_LLM_MIN_INTERVAL_SECS`, `VALENTINA_TOKEN_BUDGET_HOUR` | Model rate and budget guards (12 / 1.5 / 1M); prompt-cache reads count at a tenth of a token |
 | `ORCHESTRATOR_BIND` | Listen address (default `127.0.0.1:7878`) |
 
 

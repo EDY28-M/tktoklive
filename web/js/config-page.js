@@ -2,6 +2,7 @@
 // The live studio (/) only shows the face and the demo browser; everything else is here.
 
 import { buildAgentView, liveElapsedLabel } from '/js/agent-panel.js';
+import { VoiceStream, watchVoicePlayers } from '/js/voice-stream.js';
 import {
   buildModelOptions,
   formatBrain,
@@ -408,17 +409,53 @@ function highlightMode(mode) {
   if (badge) badge.textContent = MODE_LABELS[mode] || mode;
 }
 
+// Host of the demo portal (DEMO_APP_BASE_URL on the server), shown in the route status line.
+let demoHost = 'net.localhost:8080';
+fetch('/api/demo')
+  .then((response) => response.json())
+  .then((demo) => { if (demo.url) demoHost = new URL(demo.url).host; })
+  .catch(() => {});
+
 function highlightRoute(route) {
   document.querySelectorAll('.erp-nav-btn').forEach((button) => {
     button.classList.toggle('is-active', button.dataset.route === route);
   });
   if (sessionRoute) sessionRoute.textContent = route;
   const status = document.getElementById('route-status');
-  if (status) status.textContent = 'Pantalla solicitada: net.localhost:8080' + route;
+  if (status) status.textContent = 'Pantalla solicitada: ' + demoHost + route;
+}
+
+// Valentina's voice also plays here (the chat simulator lives on this page), unless a live studio tab is already
+// playing it with the avatar: then this page stays quiet so the voice is never heard twice.
+const voice = new VoiceStream();
+const studioPlaying = watchVoicePlayers();
+const voiceStatus = document.getElementById('voice-status');
+
+function showVoiceStatus() {
+  if (!voiceStatus) return;
+  voiceStatus.textContent = studioPlaying()
+    ? 'Voz: suena en el Estudio en vivo.'
+    : voice.running
+      ? 'Voz: suena en esta página.'
+      : 'Voz: haz clic en cualquier parte de esta página para escucharla aquí.';
+}
+setInterval(showVoiceStatus, 1500);
+showVoiceStatus();
+
+function playVoice(packet) {
+  if (packet.kind === 'audio_chunk') {
+    if (!studioPlaying()) voice.pushChunk(packet);
+    return;
+  }
+  if (packet.cue && packet.streaming && packet.turn_id !== undefined) {
+    if (studioPlaying()) voice.stop();
+    else voice.startTurn(packet.turn_id);
+  }
 }
 
 function applyPacket(packet) {
   if (!packet) return;
+  playVoice(packet);
   if (packet.kind === 'audio_chunk') return;
   if (packet.kind === 'agent') return applyTelemetry(packet.agent);
   if (packet.kind === 'route') return highlightRoute(packet.route);
@@ -482,7 +519,16 @@ async function submitComment(username, text) {
     status.textContent = 'Comentario descartado: ' + (response.body.reason || 'moderación');
     return;
   }
-  status.textContent = 'Comentario aceptado (' + (response.body.queued || 0) + ' en cola). La decisión llega por SSE.';
+  const queued = response.body.queued || 0;
+  if (response.body.budget_exhausted) {
+    // The agent spends no model call until the hourly token budget resets: the comment waits in the queue.
+    const minutes = Math.max(1, Math.ceil((response.body.resume_in_secs || 0) / 60));
+    status.textContent =
+      'Comentario en cola (' + queued + '), pero se agotó el presupuesto de tokens por hora: Valentina vuelve a responder en ' +
+      minutes + ' min (VALENTINA_TOKEN_BUDGET_HOUR en .env).';
+    return;
+  }
+  status.textContent = 'Comentario aceptado (' + queued + ' en cola). La decisión llega por SSE.';
 }
 
 document.getElementById('chat-form').addEventListener('submit', async (event) => {
