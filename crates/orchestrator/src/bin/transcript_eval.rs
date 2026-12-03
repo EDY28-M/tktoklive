@@ -246,7 +246,15 @@ impl Harness {
             secs_on_screen: None,
             demo_step: None,
             tour_next: None,
+            session_next: false,
+            company_next: None,
+            users_next: None,
             screen_facts: vec![],
+            recent_routes: Vec::new(),
+            pending_routes: Vec::new(),
+            modules_shown: 0,
+            modules_total: 0,
+            opening_guidance: None,
             current_scene: None,
             secs_since_last_offer: self
                 .memory
@@ -260,6 +268,11 @@ impl Harness {
             known_viewers,
             viewer_count: None,
             likes: None,
+            recent_gift: None,
+            followers: None,
+            follower_names: Vec::new(),
+            viewer_names: Vec::new(),
+            live_activity: Vec::new(),
             ai_provider: self.backend.label(),
         }
     }

@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Valentina 3D — Señal OBS 9:16</title>
+  <link rel="icon" href="data:,">
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -13,7 +14,8 @@
       background: radial-gradient(circle at 50% 35%, #1E2536 0%, #0A0C11 85%);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
-    body.is-chroma {
+    html.is-chroma,
+    html.is-chroma body {
       background: transparent !important;
     }
     #stage-canvas {
@@ -69,6 +71,23 @@
     }
     #vtuber-panel button:disabled { opacity: 0.55; cursor: default; }
     #vtuber-status { display: block; margin-top: 0.5rem; font-size: 0.85rem; }
+    /* Floating companion: the window has no browser chrome, so the page never scrolls or shows a pointer. */
+    html.cv-companion, html.cv-companion body {
+      overflow: hidden;
+      cursor: default;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    html.cv-companion .obs-subtitle {
+      left: 14px;
+      right: 14px;
+      bottom: 14px;
+      padding: 9px 12px;
+      font-size: 13px;
+      border-radius: 9px;
+      line-height: 1.4;
+      pointer-events: none;
+    }
   </style>
   <script type="importmap">
     {
@@ -98,14 +117,152 @@
 
     const params = new URLSearchParams(window.location.search);
     const isChroma = params.get('chroma') === '1' || params.get('transparent') === '1';
+    const companionMode = params.get('companion') === '1';
+    const companionApp = Boolean(window.webkit?.messageHandlers?.companion);
     const framing = params.get('frame') || 'medium';
-    if (isChroma) document.body.classList.add('is-chroma');
-
-    const stage = new ValentinaAvatarStage(document.getElementById('stage-canvas'), {
-      transparent: isChroma,
-      enableOrbit: false,
-      onReady: () => stage.setFraming(framing),
+    if (isChroma) document.documentElement.classList.add('is-chroma');
+    if (companionMode) document.documentElement.classList.add('cv-companion');
+    const reportToApp = (payload) => {
+      try { window.webkit?.messageHandlers?.companion?.postMessage(payload); } catch (_) {}
+    };
+    window.addEventListener('error', (event) => {
+      reportToApp({ type: 'error', message: String(event.message || 'error de la vista 3D').slice(0, 300) });
     });
+    let audioChunkReported = false;
+
+    let stage = null;
+    try {
+      stage = new ValentinaAvatarStage(document.getElementById('stage-canvas'), {
+        transparent: isChroma,
+        enableOrbit: false,
+        onReady: () => stage.setFraming(framing),
+      });
+    } catch (error) {
+      reportToApp({ type: 'error', message: 'WebGL no disponible: ' + String(error).slice(0, 200) });
+    }
+    if (!stage) {
+      reportToApp({ type: 'stage-error' });
+    } else if (companionMode) {
+      window.valentinaCompanionUnlock = () => {
+        try { stage.audioContext(); } catch (_) {}
+        setTimeout(() => reportToApp({ type: 'audio', state: stage.audioCtx?.state || 'none' }), 300);
+      };
+      try { stage.audioContext(); } catch (_) {}
+      setTimeout(() => reportToApp({
+        type: 'stage-ready',
+        audio: stage.audioCtx?.state || 'none',
+        size: [window.innerWidth, window.innerHeight],
+      }), 2200);
+      setTimeout(() => reportToApp({ type: 'audio', state: stage.audioCtx?.state || 'none' }), 4200);
+      setTimeout(() => {
+        const renderer = stage.renderer;
+        reportToApp({
+          type: 'render',
+          triangles: renderer?.info?.render?.triangles ?? 0,
+          calls: renderer?.info?.render?.calls ?? 0,
+          canvas: renderer?.domElement ? [renderer.domElement.width, renderer.domElement.height] : null,
+          webgl2: Boolean(renderer?.capabilities?.isWebGL2),
+        });
+      }, 5000);
+    }
+    let voiceMuted = false;
+    let voicePageClosing = false;
+    window.addEventListener('pagehide', () => { voicePageClosing = true; });
+    window.addEventListener('beforeunload', () => { voicePageClosing = true; });
+    if (stage) {
+      stage.onAudioState = (state) => {
+        const payload = {
+          type: 'audio',
+          state: state || 'none',
+          event: 'statechange',
+          visibility: document.visibilityState,
+          muted: voiceMuted,
+        };
+        reportToApp(payload);
+        // Keep the audio health history in the local journal so a future silent turn can be diagnosed from /monitor.
+        // A closing page must not mark the global status as suspended: the companion is the source of truth there.
+        if (!voicePageClosing) {
+          fetch('/api/voice/health', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              state: payload.state,
+              event: payload.event,
+              muted: payload.muted,
+              visibility: payload.visibility,
+              companion: companionApp,
+            }),
+          }).catch(() => {});
+        }
+      };
+      const resumeAudio = () => { try { stage.audioContext(); } catch (_) {} };
+      window.addEventListener('pointerdown', resumeAudio, { passive: true });
+      window.addEventListener('keydown', resumeAudio);
+      window.addEventListener('focus', resumeAudio);
+      document.addEventListener('visibilitychange', () => {
+        reportToApp({
+          type: 'audio',
+          state: stage.audioCtx?.state || 'none',
+          event: 'visibility',
+          visibility: document.visibilityState,
+          muted: voiceMuted,
+        });
+        if (document.visibilityState === 'visible') resumeAudio();
+      });
+      const applyVoiceMuted = (muted, publish = false) => {
+        voiceMuted = Boolean(muted);
+        try { stage.setMuted(voiceMuted); } catch (_) {}
+        reportToApp({ type: 'voice', muted: voiceMuted, audio: stage.audioCtx?.state || 'none' });
+        if (publish) {
+          fetch('/api/voice', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ muted: voiceMuted }),
+          })
+            .then((response) => {
+              if (!response.ok) applyVoiceMuted(!voiceMuted, false);
+            })
+            .catch(() => applyVoiceMuted(!voiceMuted, false));
+        }
+      };
+      window.valentinaCompanionToggleVoice = () => {
+        // If the context is stuck, the first click resumes the sound instead of muting it.
+        if (!voiceMuted && stage.audioCtx && stage.audioCtx.state !== 'running') {
+          applyVoiceMuted(false, false);
+          resumeAudio();
+          return false;
+        }
+        const next = !voiceMuted;
+        applyVoiceMuted(next, true);
+        if (!next) resumeAudio();
+        return next;
+      };
+      window.valentinaCompanionMuted = () => voiceMuted;
+      window.valentinaCompanionResumeAudio = () => { try { stage.audioContext(); } catch (_) {} };
+      fetch('/api/voice')
+        .then((response) => (response.ok ? response.json() : null))
+        .then((data) => {
+          if (data && typeof data.muted === 'boolean') applyVoiceMuted(data.muted, false);
+        })
+        .catch(() => {});
+      fetch('/api/orientation')
+        .then((response) => (response.ok ? response.json() : null))
+        .then((data) => {
+          if (data && data.mode) stage.setOrientation(data.mode);
+        })
+        .catch(() => {});
+      // SSE carries the change immediately; this poll is the safety net if the stream reconnects mid-toggle.
+      setInterval(() => {
+        fetch('/api/voice', { cache: 'no-store' })
+          .then((response) => (response.ok ? response.json() : null))
+          .then((data) => {
+            if (data && typeof data.muted === 'boolean' && data.muted !== voiceMuted) {
+              applyVoiceMuted(data.muted, false);
+            }
+          })
+          .catch(() => {});
+      }, 4000);
+    }
     // Rig inspection from devtools: /stage?debug=1 on a loopback host only.
     if (params.get('debug') === '1' && ['127.0.0.1', 'localhost', '[::1]'].includes(window.location.hostname)) {
       window.valentinaStage = stage;
@@ -115,13 +272,30 @@
     if (params.get('nosub') === '1') subEl.style.display = 'none';
 
     function handlePacket(pkt) {
+      if (pkt?.kind === 'orientation') {
+        if (stage) stage.setOrientation(pkt.mode);
+        return;
+      }
+      if (pkt?.kind === 'voice') {
+        if (stage && typeof pkt.muted === 'boolean') {
+          voiceMuted = Boolean(pkt.muted);
+          try { stage.setMuted(voiceMuted); } catch (_) {}
+          reportToApp({ type: 'voice', muted: voiceMuted });
+        }
+        return;
+      }
       if (pkt?.kind === 'audio_chunk') {
         if (pkt.subtitle) subEl.textContent = pkt.subtitle;
-        return stage.pushAudioChunk(pkt);
+        if (companionMode && stage && !audioChunkReported && (pkt.frames?.length || pkt.pcm_base64)) {
+          audioChunkReported = true;
+          reportToApp({ type: 'audio-chunk', state: stage.audioCtx?.state || 'none', frames: pkt.frames?.length || 0 });
+        }
+        if (stage) stage.pushAudioChunk(pkt);
+        return;
       }
       if (!pkt || !pkt.cue) return;
       subEl.textContent = pkt.cue.speech;
-      stage.playTurn(pkt);
+      if (stage) stage.playTurn(pkt);
     }
 
     if (params.get('source') === 'vtuber') {
@@ -143,6 +317,10 @@
           import('/js/vtuber-mic.js'),
         ]);
         const micSupported = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder && window.OfflineAudioContext);
+        // The orchestrator validates the endpoint (loopback only) and probes it; the page never guesses a port.
+        const backend = await fetch('/api/vtuber', { cache: 'no-store' })
+          .then((response) => (response.ok ? response.json() : null))
+          .catch(() => null);
         const labels = {
           disconnected: 'Sin conexión.',
           connecting: 'Conectando con el backend local…',
@@ -152,6 +330,7 @@
           stopped: 'Respuesta interrumpida.',
           'stopped-before-start': 'Respuesta cancelada antes de empezar. Vuelve a conectar.',
           'connection-error': 'No se pudo conectar. Verifica que el backend local esté activo en el puerto 12393.',
+          reconnecting: 'Se perdió el backend local; reconectando…',
           'response-error': 'El backend no pudo completar la respuesta.',
           'audio-error': 'No se pudo reproducir el audio. Envía otro mensaje para volver a intentarlo.',
           'queue-limit': 'Respuesta interrumpida porque superó el tamaño permitido.',
@@ -178,7 +357,9 @@
 
         const source = new VTuberSource({
           stage,
+          backendUrl: backend?.ws_url,
           onSubtitle: (text) => { subEl.textContent = text; },
+          onTranscription: (text) => { status.textContent = 'Te escuché: ' + text; },
           onState: renderState,
         });
         const microphone = new VTuberMic({
@@ -198,16 +379,38 @@
           event.preventDefault();
           if (source.text(input.value)) input.value = '';
         };
+        if (backend && !backend.reachable) {
+          status.textContent = 'No se detecta el backend local en ' + (backend.ws_url || '127.0.0.1:12393') + '. Inícialo y pulsa Conectar.';
+        } else if (backend) {
+          status.textContent = 'Backend local detectado. Pulsa Conectar para iniciar la sesión.';
+        }
         window.addEventListener('pagehide', () => source.disconnect());
       }
     } else {
-      fetch('/api/state').then((r) => r.json()).then(handlePacket).catch(() => {});
+      const syncState = () => fetch('/api/state', { cache: 'no-store' })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((packet) => { if (packet) handlePacket(packet); })
+        .catch(() => {});
+      syncState();
 
+      let sseWasDisconnected = false;
       const sse = new EventSource('/api/events');
       sse.onmessage = (ev) => {
         try {
           handlePacket(JSON.parse(ev.data));
         } catch (_) {}
+      };
+      sse.onopen = () => {
+        if (!sseWasDisconnected) return;
+        sseWasDisconnected = false;
+        reportToApp({ type: 'audio', event: 'sse-reconnected', state: stage?.audioCtx?.state || 'none', muted: voiceMuted });
+        // If the stream dropped while a turn was speaking, reuse the last packet and let the remaining chunks play.
+        syncState();
+      };
+      sse.onerror = () => {
+        if (sseWasDisconnected) return;
+        sseWasDisconnected = true;
+        reportToApp({ type: 'error', category: 'sse', message: 'se perdió la conexión del evento en vivo; reconectando' });
       };
     }
   </script>

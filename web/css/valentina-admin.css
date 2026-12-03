@@ -621,13 +621,21 @@ html.dashboard-system .vl-hidden {
 
 /* ------------------------------------------------------------ responsive */
 @media (max-width: 1180px) {
-  html.dashboard-system .vl-live-grid,
   html.dashboard-system .vl-config-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  html.dashboard-system .vl-stage {
-    max-height: none;
+  /* The live show stays on one screen on a laptop: the presenter shrinks to a compact card and the portal keeps the
+   * rest of the width, instead of stacking both panels and pushing the portal below the fold. */
+  html.dashboard-system .vl-live-grid {
+    grid-template-columns: clamp(112px, 13vw, 190px) minmax(0, 1fr);
+    height: calc(100vh - var(--sys-header-h) - 56px);
+    min-height: 420px;
+  }
+
+  html.dashboard-system .vl-live-grid .vl-stage {
+    width: 100%;
+    max-height: 100%;
   }
 }
 
@@ -1128,17 +1136,26 @@ html.dashboard-system .vl-mirror-host .vl-mirror {
   object-position: top center;
 }
 
-@media (max-width: 1180px) {
+@media (max-width: 900px) {
   html.dashboard-system .vl-live-grid {
+    grid-template-columns: clamp(96px, 12vw, 150px) minmax(0, 1fr);
+    gap: 10px;
+  }
+}
+
+/* Only phones stack the two panels: the page grows, but the portal is still one scroll away. */
+@media (max-width: 720px) {
+  html.dashboard-system .vl-live-grid {
+    grid-template-columns: minmax(0, 1fr);
     height: auto;
   }
 
   html.dashboard-system .vl-live-grid > .system-panel:first-child {
-    max-width: 300px;
+    max-width: 260px;
   }
 
   html.dashboard-system .vl-mirror-host {
-    min-height: 60vh;
+    min-height: 55vh;
   }
 }
 
@@ -1154,4 +1171,457 @@ html.dashboard-system .vl-live-grid > .system-panel:first-child .system-panel-ti
 /* live page: use the full width of the screen (the config page keeps its centered column) */
 html.dashboard-system .vl-dashboard:has(.vl-live-grid) {
   max-width: none;
+}
+
+/* ======================================================= desktop desk
+ * The presenter and the billing demo are two separate apps now: the desk page only reports and opens them.
+ */
+html.dashboard-system .vl-desk-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sys-gap);
+  align-items: start;
+}
+
+html.dashboard-system .vl-desk-card {
+  margin-bottom: 0;
+}
+
+html.dashboard-system .vl-desk-body {
+  padding: 16px 18px;
+}
+
+html.dashboard-system .vl-desk-body > p {
+  margin: 0 0 12px;
+  max-width: 64ch;
+  color: var(--sys-sub);
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+
+html.dashboard-system .vl-desk-body .vl-facts {
+  margin-bottom: 10px;
+}
+
+html.dashboard-system .vl-desk-body .vl-facts dd {
+  max-width: 66%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.dashboard-system .vl-desk-wide {
+  grid-column: 1 / -1;
+}
+
+html.dashboard-system .vl-desk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 4px 0 8px;
+}
+
+html.dashboard-system .vl-desk-actions .system-button {
+  height: var(--sys-ctl);
+}
+
+html.dashboard-system .vl-speech {
+  margin: 0 0 12px;
+  min-height: 2.8em;
+  color: var(--system-ink);
+  font-size: 18px;
+  line-height: 1.5;
+}
+
+html.dashboard-system .vl-desk-steps {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--sys-sub);
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+
+html.dashboard-system .vl-desk-steps li {
+  margin-bottom: 6px;
+}
+
+html.dashboard-system .vl-desk-steps strong {
+  color: var(--system-ink);
+}
+
+@media (max-width: 1180px) {
+  html.dashboard-system .vl-desk-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* Short laptop screens: keep the desk on one screen (the show is the two apps, not this page). */
+@media (min-width: 1181px) and (max-height: 860px) {
+  html.dashboard-system .vl-desk-grid {
+    gap: 10px;
+  }
+
+  html.dashboard-system .vl-panel-head {
+    padding: 9px 14px;
+  }
+
+  html.dashboard-system .vl-desk-body {
+    padding: 10px 14px;
+  }
+
+  html.dashboard-system .vl-desk-body > p {
+    margin-bottom: 8px;
+    font-size: 13.5px;
+  }
+
+  html.dashboard-system .vl-desk-body .vl-facts {
+    margin-bottom: 6px;
+  }
+
+  html.dashboard-system .vl-desk-body .vl-facts > div {
+    padding: 4px 0;
+  }
+
+  html.dashboard-system .vl-desk-body .system-field-hint {
+    margin-bottom: 6px;
+    font-size: 12.5px;
+  }
+
+  html.dashboard-system .vl-desk-actions {
+    margin: 2px 0 4px;
+    gap: 8px;
+  }
+
+  html.dashboard-system .vl-desk-actions .system-button {
+    height: 30px;
+    font-size: 13.5px;
+  }
+
+  html.dashboard-system .vl-speech {
+    margin-bottom: 8px;
+    min-height: 2.1em;
+    font-size: 15.5px;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  html.dashboard-system .vl-desk-steps {
+    font-size: 13px;
+    line-height: 1.45;
+  }
+
+  html.dashboard-system .vl-status {
+    font-size: 13px;
+  }
+}
+@media (min-width: 1181px) and (max-height: 740px) {
+  html.dashboard-system .vl-desk-grid {
+    gap: 8px;
+  }
+
+  html.dashboard-system .vl-desk-body {
+    padding: 8px 12px;
+  }
+
+  html.dashboard-system .vl-speech {
+    -webkit-line-clamp: 2;
+  }
+}
+
+
+/* ── Monitoreo de conversaciones ─────────────────────────────────────────────────────────────── */
+.vl-monitor-stats {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+}
+.vl-monitor-kpi {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.vl-monitor-kpi > span {
+  color: var(--tenant-muted, #5f6e83);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+}
+.vl-monitor-kpi > strong {
+  color: var(--tenant-ink, #17233b);
+  font-size: 24px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.vl-monitor-kpi > small {
+  color: var(--tenant-muted, #7a8798);
+  font-size: 11px;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vl-monitor-panel {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.vl-monitor-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--tenant-border, #e4e9f1);
+  flex-wrap: wrap;
+}
+.vl-monitor-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background: var(--tenant-soft, #f3f6fb);
+  border-radius: 8px;
+}
+.vl-monitor-tab {
+  border: 0;
+  background: transparent;
+  color: var(--tenant-muted, #5f6e83);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.vl-monitor-tab:hover { color: var(--tenant-ink, #17233b); }
+.vl-monitor-tab.is-active {
+  background: #fff;
+  color: #2f4fe0;
+  box-shadow: 0 1px 2px rgba(23, 35, 59, .12);
+}
+.vl-monitor-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  justify-content: flex-end;
+  min-width: 260px;
+}
+.vl-monitor-filters input,
+.vl-monitor-filters select {
+  border: 1px solid var(--tenant-border, #d8e0ec);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--tenant-ink, #17233b);
+  font-size: 12px;
+  padding: 7px 10px;
+  min-height: 32px;
+}
+.vl-monitor-filters input { flex: 1; min-width: 180px; }
+.vl-monitor-filters select { width: 82px; }
+.vl-monitor-table-wrap {
+  flex: 1;
+  min-height: 300px;
+  max-height: calc(100vh - 420px);
+  overflow: auto;
+  margin: 0;
+}
+.vl-monitor-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 12px;
+}
+.vl-monitor-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #f7f9fc;
+  border-bottom: 1px solid var(--tenant-border, #e4e9f1);
+  color: var(--tenant-muted, #5f6e83);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-align: left;
+  text-transform: uppercase;
+  padding: 9px 12px;
+  white-space: nowrap;
+}
+.vl-monitor-table th:nth-child(1), .vl-monitor-table td:nth-child(1) { width: 86px; }
+.vl-monitor-table th:nth-child(2), .vl-monitor-table td:nth-child(2) { width: 92px; }
+.vl-monitor-table th:nth-child(3), .vl-monitor-table td:nth-child(3) { width: 22%; }
+.vl-monitor-table th:nth-child(4), .vl-monitor-table td:nth-child(4) { width: 28%; }
+.vl-monitor-table th:nth-child(5), .vl-monitor-table td:nth-child(5) { width: 20%; }
+.vl-monitor-table th:nth-child(6), .vl-monitor-table td:nth-child(6) { width: 88px; }
+.vl-monitor-table tbody td {
+  padding: 8px 12px;
+  border-bottom: 1px solid #eef2f7;
+  color: var(--tenant-ink, #17233b);
+  vertical-align: top;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vl-monitor-table tbody tr:hover td { background: #f8faff; }
+.vl-monitor-row.is-bad td { background: #fff7f7; }
+.vl-monitor-row.is-warn td { background: #fffdf3; }
+.vl-monitor-time { color: var(--tenant-muted, #7a8798); font-variant-numeric: tabular-nums; }
+.vl-monitor-kind {
+  display: inline-block;
+  border-radius: 5px;
+  background: #eef3ff;
+  color: #2f4fe0;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .03em;
+  padding: 3px 6px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.vl-monitor-kind.is-comment { background: #eef3ff; color: #2f4fe0; }
+.vl-monitor-kind.is-turn { background: #ecf7f1; color: #137a4b; }
+.vl-monitor-kind.is-action { background: #f3efff; color: #6b3fd4; }
+.vl-monitor-kind.is-error { background: #ffecec; color: #b42318; }
+.vl-monitor-kind.is-warning { background: #fff4df; color: #9a5b00; }
+.vl-monitor-kind.is-silence { background: #f1f3f6; color: #5f6e83; }
+.vl-monitor-kind.is-fallback { background: #fff4df; color: #9a5b00; }
+.vl-monitor-public, .vl-monitor-system { white-space: normal !important; }
+.vl-monitor-public { color: #3c4a5e; }
+.vl-monitor-system { color: #17233b; }
+.vl-monitor-action { color: #5f6e83; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; white-space: normal !important; }
+.vl-monitor-status-cell { text-align: right; white-space: nowrap; }
+.vl-monitor-status {
+  display: inline-block;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+.vl-monitor-status.is-ok { background: #e8f7ef; color: #137a4b; }
+.vl-monitor-status.is-bad { background: #ffecec; color: #b42318; }
+.vl-monitor-status.is-warn { background: #fff4df; color: #9a5b00; }
+.vl-monitor-status.is-muted { background: #f1f3f6; color: #5f6e83; }
+.vl-monitor-empty {
+  padding: 42px 18px;
+  text-align: center;
+  color: var(--tenant-muted, #7a8798);
+  font-size: 13px;
+}
+.vl-monitor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--tenant-border, #e4e9f1);
+  color: var(--tenant-muted, #7a8798);
+  font-size: 11px;
+  overflow: hidden;
+}
+.vl-monitor-footer span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 1100px) {
+  .vl-monitor-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .vl-monitor-table-wrap { max-height: none; }
+}
+@media (max-width: 720px) {
+  .vl-monitor-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vl-monitor-table { min-width: 860px; }
+  .vl-monitor-toolbar { align-items: stretch; }
+  .vl-monitor-filters { min-width: 100%; }
+}
+@media (max-height: 760px) {
+  .vl-monitor-table-wrap { max-height: calc(100vh - 360px); }
+}
+
+/* Operational voice control (desk header) */
+.vl-voice-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  min-height: 32px;
+}
+.vl-voice-icon { width: 16px; height: 16px; }
+.vl-voice-button.is-muted {
+  border-color: #f0b9b9;
+  color: #b42318;
+  background: #fff7f7;
+}
+.vl-voice-button.is-muted .vl-voice-wave { opacity: .18; }
+@media (max-width: 720px) {
+  .vl-voice-button span { display: none; }
+  .vl-voice-button { padding: 6px 8px; }
+}
+
+
+/* ── Expresiones fijas y ángulo del avatar ─────────────────────────────────────────────────── */
+.vl-expr-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.vl-expr-auto {
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: 11px;
+}
+.vl-expr-auto.is-active {
+  border-color: #2f4fe0;
+  color: #2f4fe0;
+  background: #eef3ff;
+}
+.vl-expr-angle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--tenant-border, #e4e9f1);
+}
+.vl-expr-angle-label {
+  color: var(--tenant-muted, #5f6e83);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.vl-segment {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--tenant-soft, #f3f6fb);
+}
+.vl-segment button {
+  border: 0;
+  background: transparent;
+  color: var(--tenant-muted, #5f6e83);
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+.vl-segment button.is-active {
+  background: #fff;
+  color: #2f4fe0;
+  box-shadow: 0 1px 2px rgba(23, 35, 59, .12);
+}
+@media (max-width: 720px) {
+  .vl-expr-angle { align-items: stretch; flex-direction: column; gap: 8px; }
+  .vl-segment { align-self: flex-start; }
 }

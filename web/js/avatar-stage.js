@@ -11,7 +11,7 @@ import { decodePcm16 } from '/js/voice-stream.js';
 // Any GLB that follows the rig contract works here: ARKit-named morph targets (on every mesh that moves),
 // Mixamo-named bones (mixamorigHead, ...) and optional Hair_* spring chains described by /assets/hair_chains.json.
 // Override with ?model=/assets/<file>.glb (same-origin /assets/ paths only).
-const DEFAULT_MODEL_URL = '/assets/valentina_rigged.glb?v=torso-1';
+const DEFAULT_MODEL_URL = '/assets/valentina_rigged.glb?v=browfix-1';
 const HAIR_CHAINS_URL = '/assets/hair_chains.json';
 const BONES = { head: 'mixamorigHead', neck: 'mixamorigNeck', chest: 'mixamorigSpine2', spine: 'mixamorigSpine1' };
 // Per-model articulation gains for the provisional lip and cavity geometry.
@@ -140,8 +140,14 @@ const CAMERA_FRAMING = {
   pip: { dy: -0.06, dist: 0.84 },
 };
 
-/** Audio buffered before a streamed turn starts playing; absorbs network jitter between chunks. */
-const STREAM_PREROLL_S = 0.3;
+/**
+ * Audio buffered before a streamed turn starts playing. A Flux request can lag up to ~0.3 s behind real time early on
+ * (measured 2026-12-02); this absorbs that jitter. Keep `CLIENT_PREROLL` in the orchestrator in sync.
+ */
+const STREAM_PREROLL_S = 0.6;
+/** On an underrun, rebuffer once by this much instead of stalling again a few milliseconds later. */
+const STREAM_REBUFFER_S = 0.5;
+const STREAM_MAX_REBUFFER_S = 2.0;
 
 function resolveModelUrl(options) {
   if (options.modelUrl) return options.modelUrl;
@@ -237,6 +243,7 @@ export class ValentinaAvatarStage {
 
     // Animation state
     this.currentPresetKey = 'carismatica';
+    this.orientationMode = 'three_quarter'; // fixed 3/4 by default; the config page can switch to front/auto
     this.currentGaze = 'camera';
     this.currentGesture = null;
     this.expressionIntensity = 0.85;
@@ -248,6 +255,10 @@ export class ValentinaAvatarStage {
     this.stream = null;          // streamed turn: { id, ctx, startAt, nextAt, sources, done }
     this.lastStreamId = null;
     this.audioCtx = null;
+    this.muted = false;          // operator mute: no audio is scheduled, but the stage keeps rendering
+    this.keepAlive = null;       // inaudible source that keeps WebKit's AudioContext alive across app focus changes
+    this.audioWatchdog = null;
+    this.onAudioState = null;    // companion reports state changes to the macOS app
     // Browsers only start audio after a user gesture; create the context on the first one.
     const unlockAudio = () => this.audioContext();
     window.addEventListener('pointerdown', unlockAudio, { passive: true });
@@ -405,6 +416,12 @@ export class ValentinaAvatarStage {
     }
   }
 
+  /** Fix the body/head orientation so the avatar keeps the same angle instead of turning side to side. */
+  setOrientation(mode) {
+    this.orientationMode = ['three_quarter', 'front', 'auto'].includes(mode) ? mode : 'auto';
+    this.bodyLanguage?.setOrientation(this.orientationMode);
+  }
+
   /** Stop the active turn, including any pending playback from a previous cue. */
   stopTurn(outcome = 'interrupted') {
     const audio = this.currentAudio;
@@ -428,12 +445,21 @@ export class ValentinaAvatarStage {
     this.currentGaze = Object.hasOwn(GAZE_TARGETS, packet.cue.gaze)
       ? packet.cue.gaze : this.currentGesture === 'point_to_screen' ? 'screen' : 'camera';
     this.bodyLanguage?.setGesture(this.currentGesture);
+    if (this.muted) {
+      // The cue still updates the expression, gesture and subtitle, but no audio starts while the voice is muted.
+      this.stopTurn('muted');
+      return;
+    }
+    this.resumeAudio();
     if (packet.streaming) {
       // The same turn can arrive twice (POST response and SSE); only the first one starts playback.
       if (packet.turn_id === this.lastStreamId) return;
       this.stopTurn();
       this.lastStreamId = packet.turn_id;
-      this.stream = { id: packet.turn_id, ctx: this.audioContext(), startAt: null, nextAt: 0, sources: new Set(), done: false };
+      this.stream = {
+        id: packet.turn_id, ctx: this.audioContext(), startAt: null, nextAt: 0, sources: new Set(), done: false,
+        rebuffer: STREAM_REBUFFER_S,
+      };
       return new Promise((resolve) => { this.finishTurn = resolve; });
     }
     const frames = Array.isArray(packet.viseme_frames) ? packet.viseme_frames : [];
@@ -458,13 +484,91 @@ export class ValentinaAvatarStage {
   }
 
   audioContext() {
-    if (!this.audioCtx) this.audioCtx = new AudioContext({ latencyHint: 'interactive' });
-    if (this.audioCtx.state === 'suspended') this.audioCtx.resume().catch(() => {});
+    if (!this.audioCtx) {
+      this.audioCtx = new AudioContext({ latencyHint: 'interactive' });
+      this.installAudioLifecycle();
+    }
+    this.resumeAudio();
     return this.audioCtx;
+  }
+
+  /**
+   * WebKit can suspend or interrupt an AudioContext when the app loses focus (for example while the operator is
+   * clicking in the demo Chrome window). Resuming it is not enough if it happens mid-turn, so we also keep an
+   * inaudible source alive and retry a few times on every state change.
+   */
+  resumeAudio() {
+    const ctx = this.audioCtx;
+    if (!ctx || ctx.state === 'running') return;
+    try {
+      const result = ctx.resume();
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+    } catch (_) {}
+  }
+
+  ensureAudioKeepAlive() {
+    const ctx = this.audioCtx;
+    if (!ctx || this.keepAlive) return;
+    try {
+      // A 30 Hz tone at -100 dB is inaudible but gives WebKit an active source so it does not suspend the context
+      // between turns. It is not connected to the viseme analyser, so it never affects lip-sync.
+      const oscillator = ctx.createOscillator();
+      const gain = ctx.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = 30;
+      gain.gain.value = 0.00001;
+      oscillator.connect(gain);
+      gain.connect(ctx.destination);
+      oscillator.start();
+      this.keepAlive = oscillator;
+    } catch (_) {}
+  }
+
+  installAudioLifecycle() {
+    const ctx = this.audioCtx;
+    if (!ctx) return;
+    const report = () => {
+      try { this.onAudioState?.(ctx.state); } catch (_) {}
+    };
+    ctx.addEventListener('statechange', () => {
+      report();
+      if (ctx.state === 'running') {
+        this.ensureAudioKeepAlive();
+      } else if (!this.muted) {
+        // Interrupted contexts often need a moment; retry now and after the operator comes back to the app.
+        setTimeout(() => this.resumeAudio(), 120);
+        setTimeout(() => this.resumeAudio(), 900);
+        setTimeout(() => this.resumeAudio(), 2500);
+      }
+    });
+    this.ensureAudioKeepAlive();
+    report();
+    if (!this.audioWatchdog) {
+      this.audioWatchdog = setInterval(() => {
+        if (this.muted || !this.audioCtx) return;
+        if (this.audioCtx.state !== 'running') {
+          this.resumeAudio();
+          report();
+        }
+      }, 1800);
+    }
+  }
+
+  setMuted(muted) {
+    this.muted = Boolean(muted);
+    if (this.muted) {
+      this.stopTurn('muted');
+    } else {
+      this.audioContext();
+      this.ensureAudioKeepAlive();
+    }
+    try { this.onAudioState?.(this.audioCtx?.state || 'suspended'); } catch (_) {}
   }
 
   /** Schedule one streamed `audio_chunk` gaplessly after the previous one; frames share the turn clock. */
   pushAudioChunk(chunk) {
+    if (this.muted) return;
+    this.resumeAudio();
     const s = this.stream;
     if (!s || chunk?.turn_id !== s.id) return;
     if (Array.isArray(chunk.frames) && chunk.frames.length) this.visemeFrames.push(...chunk.frames);
@@ -474,11 +578,14 @@ export class ValentinaAvatarStage {
       buffer.copyToChannel(pcm, 0);
       const now = s.ctx.currentTime;
       if (s.startAt === null) {
-        s.startAt = now + STREAM_PREROLL_S;
+        // The server raises the buffer while Deepgram streams slower than real time (`preroll_ms`).
+        s.startAt = now + Math.max(STREAM_PREROLL_S, (Number(chunk.preroll_ms) || 0) / 1000);
         s.nextAt = s.startAt;
       } else if (s.nextAt < now + 0.03) {
         // Underrun: push the whole turn clock back so audio and frames stay aligned.
-        const shift = now + 0.08 - s.nextAt;
+        // Each further underrun in the same turn buffers twice as much, so a slow stream pauses once, not every second.
+        const shift = now + s.rebuffer - s.nextAt;
+        s.rebuffer = Math.min(STREAM_MAX_REBUFFER_S, s.rebuffer * 2);
         s.startAt += shift;
         s.nextAt += shift;
       }
@@ -500,7 +607,9 @@ export class ValentinaAvatarStage {
     const damp = 1.0 - Math.exp(-10.0 * dt);
     const slowDamp = 1.0 - Math.exp(-5.5 * dt);
     const reducedMotion = this.motionPreference.matches;
-    const gaze = GAZE_TARGETS[this.currentGaze];
+    const fixedOrientation = this.orientationMode !== 'auto';
+    const effectiveGaze = fixedOrientation ? 'camera' : this.currentGaze;
+    const gaze = GAZE_TARGETS[effectiveGaze];
 
     // Audio-backed turns never advance silently while waiting for playback; fixture-only turns use the wall clock.
     const audio = this.currentAudio;
@@ -547,7 +656,7 @@ export class ValentinaAvatarStage {
       if (now > this.gazeNoise.next) { // micro-saccades every 0.4-1.6 s
         this.gazeNoise = { x: (Math.random() - 0.5) * 0.08, y: (Math.random() - 0.5) * 0.05, next: now + 400 + Math.random() * 1200 };
       }
-      const facingCamera = this.currentGaze === 'camera';
+      const facingCamera = effectiveGaze === 'camera';
       const h = (facingCamera ? preset.gazeOffset.x : gaze.eyesX) + (reducedMotion ? 0 : this.gazeNoise.x);
       const v = (facingCamera ? preset.gazeOffset.y : gaze.eyesY) + (reducedMotion ? 0 : this.gazeNoise.y);
       const k = 3.0;
@@ -572,7 +681,7 @@ export class ValentinaAvatarStage {
       const base = this.baseNodeTransforms.get('Valentina_Torso_Group');
       if (base) {
         this.torsoGroup.position.y = base.pos.y + Math.sin(tSec * 1.9) * 0.004;
-        this.torsoGroup.rotation.y = Math.sin(tSec * 0.55) * 0.025;
+        this.torsoGroup.rotation.y = fixedOrientation ? 0 : Math.sin(tSec * 0.55) * 0.025;
       }
     }
 
@@ -581,7 +690,7 @@ export class ValentinaAvatarStage {
       const speakBob = this.isSpeaking ? Math.sin(tSec * 6.5) * 0.015 : 0.0;
       const idleSway = Math.sin(tSec * 0.9) * 0.014;
       const gx = preset.headTarget.x * 0.45 + speakBob;
-      const gy = preset.headTarget.y * 0.45 + (this.currentGaze === 'screen' ? 0.09 : idleSway);
+      const gy = preset.headTarget.y * 0.45 + (effectiveGaze === 'screen' ? 0.09 : idleSway);
       const gz = preset.headTarget.z * 0.35 + Math.cos(tSec * 0.7) * 0.010;
 
       this.headGroup.rotation.x += (gx - this.headGroup.rotation.x) * slowDamp;
@@ -617,7 +726,8 @@ export class ValentinaAvatarStage {
         speaking: this.isSpeaking,
         stress: speech ? Math.min(1, (speech.browInnerUp || 0) / 0.22) : 0, // the analyzer marks stressed syllables on the brows
         jaw: speech ? speech.jawOpen || 0 : 0,
-        gaze: this.currentGaze,
+        gaze: effectiveGaze,
+        orientation: this.orientationMode,
         armsPreset: preset.arms,
         headTarget: preset.headTarget,
         reducedMotion,
@@ -641,8 +751,8 @@ export class ValentinaAvatarStage {
 
     if (this.eyeL && this.eyeR) {
       const saccadeX = reducedMotion ? 0 : Math.sin(tSec * 1.4) * 0.018;
-      const lookY = (this.currentGaze === 'camera' ? preset.gazeOffset.x : gaze.eyesX) + saccadeX;
-      const lookX = -(this.currentGaze === 'camera' ? preset.gazeOffset.y : gaze.eyesY);
+      const lookY = (effectiveGaze === 'camera' ? preset.gazeOffset.x : gaze.eyesX) + saccadeX;
+      const lookX = -(effectiveGaze === 'camera' ? preset.gazeOffset.y : gaze.eyesY);
       this.eyeL.rotation.y += (lookY - this.eyeL.rotation.y) * damp;
       this.eyeR.rotation.y += (lookY - this.eyeR.rotation.y) * damp;
       this.eyeL.rotation.x += (lookX - this.eyeL.rotation.x) * damp;

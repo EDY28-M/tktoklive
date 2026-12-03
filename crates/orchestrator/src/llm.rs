@@ -137,7 +137,9 @@ impl LlmUsage {
     /// Tokens as they weigh on the hourly budget: fresh input and output in full, cache reads at a tenth.
     pub fn budget_tokens(&self) -> u64 {
         let cached = self.cached_prompt_tokens.min(self.prompt_tokens);
-        self.prompt_tokens - cached + cached.div_ceil(CACHED_TOKEN_WEIGHT_DIVISOR) + self.completion_tokens
+        self.prompt_tokens - cached
+            + cached.div_ceil(CACHED_TOKEN_WEIGHT_DIVISOR)
+            + self.completion_tokens
     }
 }
 
@@ -841,7 +843,9 @@ pub async fn stream_reply(
                     // Anthropic reports cache reads and writes apart from `input_tokens`.
                     let reported = &value["message"]["usage"];
                     let cache_read = reported["cache_read_input_tokens"].as_u64().unwrap_or(0);
-                    let cache_write = reported["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+                    let cache_write = reported["cache_creation_input_tokens"]
+                        .as_u64()
+                        .unwrap_or(0);
                     usage.prompt_tokens = reported["input_tokens"]
                         .as_u64()
                         .map(|fresh| fresh + cache_read + cache_write)
@@ -1012,7 +1016,9 @@ fn spell_soles(text: &str) -> String {
     out
 }
 
-/// Removes what a TTS voice should not read (markdown, emojis, protocol lines, stray symbols) and collapses whitespace.
+/// Removes what a TTS voice should not read: protocol lines, markdown, emoji, repeated stage tags and the asides the
+/// model writes between brackets, parentheses or asterisks (semantics ported from Open-LLM-VTuber v1.2.1, MIT,
+/// utils/tts_preprocessor.py). Audio-only: subtitles and memory keep the model output untouched.
 pub fn speakable(text: &str) -> String {
     let mut text = spell_soles(text);
     // drop any protocol-looking fragment that leaked into the speech stream (a '#V1 ...' header or repetition)
@@ -1024,13 +1030,10 @@ pub fn speakable(text: &str) -> String {
             .collect::<Vec<_>>()
             .join(" ");
     }
-    // drop any bracketed stage tag the model repeats mid-answer ("[alegre]")
-    while let (Some(a), Some(b)) = (text.find('['), text.find(']')) {
-        if b < a || b - a > 24 {
-            break;
-        }
-        text.replace_range(a..=b, "");
-    }
+    let text = strip_asterisk_spans(&text);
+    let text = strip_nested_span(&text, '[', ']');
+    let text = strip_nested_span(&text, '(', ')');
+    let text = strip_nested_span(&text, '<', '>');
     let cleaned: String = text
         .chars()
         .filter(|&c| {
@@ -1041,6 +1044,61 @@ pub fn speakable(text: &str) -> String {
         })
         .collect();
     cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Strips asterisk markup from speech. Double asterisks are markdown emphasis, so the words stay and only the markers
+/// go; single asterisks wrap a stage direction (*sonrie*) and the whole span is dropped. An unmatched single asterisk
+/// is treated as a literal character: it disappears but the sentence survives.
+fn strip_asterisk_spans(text: &str) -> String {
+    let mut unwrapped = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("**") {
+        unwrapped.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        match after.find("**") {
+            Some(end) => {
+                unwrapped.push_str(&after[..end]);
+                rest = &after[end + 2..];
+            }
+            None => {
+                unwrapped.push_str("**");
+                rest = after;
+            }
+        }
+    }
+    unwrapped.push_str(rest);
+
+    let paired = unwrapped.matches('*').count().is_multiple_of(2);
+    let mut out = String::with_capacity(unwrapped.len());
+    let mut inside = false;
+    for ch in unwrapped.chars() {
+        if ch == '*' {
+            if paired {
+                inside = !inside;
+            }
+            continue;
+        }
+        if !inside {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Removes the content of a delimited block, nested delimiters included.
+fn strip_nested_span(text: &str, left: char, right: char) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut depth = 0_u32;
+    for ch in text.chars() {
+        if ch == left {
+            depth += 1;
+        } else if ch == right {
+            depth = depth.saturating_sub(1);
+        } else if depth == 0 {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 /// Cuts streamed text into speakable sentences. The first piece may end at a comma so the voice starts sooner.
@@ -1142,6 +1200,24 @@ mod tests {
         assert!(!is_foreign_script(
             "¡Hola Rosa! Argentina ganó, ¿qué tal? Ñandú, pingüino."
         ));
+    }
+
+    #[test]
+    fn strips_stage_directions_and_nested_asides_from_speech() {
+        assert_eq!(speakable("*sonríe* Claro que sí."), "Claro que sí.");
+        // Double asterisks mark emphasis: the words are spoken, only the markup is dropped.
+        assert_eq!(
+            speakable("**Muy** importante: revisa el kardex."),
+            "Muy importante: revisa el kardex."
+        );
+        assert_eq!(speakable("Mira [esto [nada] tampoco] aquí."), "Mira aquí.");
+        assert_eq!(
+            speakable("El sistema (Facturador PRO) funciona."),
+            "El sistema funciona."
+        );
+        assert_eq!(speakable("Pulsa <enter> ahora."), "Pulsa ahora.");
+        // An unpaired asterisk is a literal character: it goes away but the sentence survives.
+        assert_eq!(speakable("2 * 3 = 6"), "2 3 = 6");
     }
 
     #[test]

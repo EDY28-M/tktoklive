@@ -1,5 +1,8 @@
 // Optional rehearsal / standalone render source. Does not share the Rust director transport.
-const BACKEND_URL = 'ws://127.0.0.1:12393/client-ws';
+// The message protocol below mirrors Open-LLM-VTuber v1.2.1 client websocket (MIT, websocket_handler.py and
+// conversations/conversation_utils.py); only the minimum our stage needs is implemented, and every message is
+// validated before it reaches the renderer.
+export const DEFAULT_BACKEND_URL = 'ws://127.0.0.1:12393/client-ws';
 const MAX_MESSAGE = 8_100_000;
 const MAX_AUDIO = 8_000_000;
 const MAX_BUFFERED_AUDIO = 16_000_000;
@@ -62,16 +65,31 @@ export function volumeFrames(volumes, sliceMs) {
 }
 
 export class VTuberSource {
-  constructor({ stage, onState, onSubtitle, openSocket = (url) => new WebSocket(url) }) {
+  constructor({
+    stage,
+    onState,
+    onSubtitle,
+    onTranscription = () => {},
+    backendUrl = DEFAULT_BACKEND_URL,
+    reconnectDelays = [1_000, 2_000, 4_000, 8_000, 15_000],
+    openSocket = (url) => new WebSocket(url),
+  }) {
     this.stage = stage;
     this.onState = onState;
     this.onSubtitle = onSubtitle;
+    this.onTranscription = onTranscription;
+    this.backendUrl = backendUrl;
+    this.reconnectDelays = reconnectDelays;
     this.openSocket = openSocket;
     this.socket = null;
     this.ready = false;
     this.waiting = false;
     this.chain = null;
     this.emotions = new Map();
+    /** Operator still wants this page connected; a transport drop retries while it is true. */
+    this.intent = false;
+    this.reconnectTimer = null;
+    this.reconnectAttempt = 0;
   }
 
   get busy() {
@@ -79,31 +97,62 @@ export class VTuberSource {
   }
 
   connect() {
+    this.intent = true;
+    this.cancelReconnect();
     if (this.socket) return;
     let socket;
     try {
-      socket = this.openSocket(BACKEND_URL);
+      socket = this.openSocket(this.backendUrl);
     } catch {
       this.onState('connection-error');
+      this.scheduleReconnect();
       return;
     }
     this.socket = socket;
     this.onState('connecting');
     this.connectTimeout = setTimeout(() => {
-      if (!this.ready) this.disconnect('connection-error');
+      if (!this.ready) this.connectionLost('connection-error');
     }, 8_000);
     socket.addEventListener('message', (event) => {
       if (this.socket === socket) this.handle(event.data);
     });
     socket.addEventListener('error', () => {
-      if (this.socket === socket) this.disconnect('connection-error');
+      if (this.socket === socket) this.connectionLost('connection-error');
     });
     socket.addEventListener('close', () => {
-      if (this.socket === socket) this.disconnect('disconnected');
+      if (this.socket === socket) this.connectionLost('disconnected');
     });
   }
 
-  disconnect(state = 'disconnected') {
+  /** Transport failure: tear down and retry while the operator still wants the page connected. */
+  connectionLost(state) {
+    this.disconnect(state, { keepIntent: true });
+    this.scheduleReconnect();
+  }
+
+  scheduleReconnect() {
+    if (!this.intent || this.socket || this.reconnectTimer !== null) return;
+    const index = Math.min(this.reconnectAttempt, this.reconnectDelays.length - 1);
+    const delay = this.reconnectDelays[index];
+    this.reconnectAttempt += 1;
+    this.onState('reconnecting');
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.intent && !this.socket) this.connect();
+    }, delay);
+  }
+
+  cancelReconnect() {
+    if (this.reconnectTimer === null) return;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+  }
+
+  disconnect(state = 'disconnected', { keepIntent = false } = {}) {
+    if (!keepIntent) {
+      this.intent = false;
+      this.cancelReconnect();
+    }
     const socket = this.socket;
     this.socket = null;
     this.ready = false;
@@ -179,11 +228,17 @@ export class VTuberSource {
     if (message.type === 'set-model-and-conf') {
       this.emotions = expressionMap(message.model_info);
       this.ready = true;
+      this.reconnectAttempt = 0;
       clearTimeout(this.connectTimeout);
       if (!this.busy) this.onState('ready');
       return;
     }
     if (!this.ready) return;
+    if (message.type === 'user-input-transcription') {
+      const heard = textOnly(message.text, 600);
+      if (heard) this.onTranscription(heard);
+      return;
+    }
     if (message.type === 'control') {
       switch (message.text) {
         case 'conversation-chain-start':

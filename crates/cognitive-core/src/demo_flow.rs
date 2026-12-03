@@ -25,7 +25,11 @@ pub enum SaleStep {
 
 impl SaleStep {
     /// Step that follows a spoken turn. `left_pos`: the turn opened a screen other than the POS.
-    pub fn after_turn(current: Option<Self>, action: Option<&DemoAction>, left_pos: bool) -> Option<Self> {
+    pub fn after_turn(
+        current: Option<Self>,
+        action: Option<&DemoAction>,
+        left_pos: bool,
+    ) -> Option<Self> {
         match action {
             Some(DemoAction::PosSale { .. }) => return Some(Self::Charge),
             Some(DemoAction::PosPay) => return Some(Self::ExplainReceipt),
@@ -92,7 +96,9 @@ mod tests {
 
     #[test]
     fn walks_a_sale_from_cart_to_new_sale() {
-        let sale = DemoAction::PosSale { query: "adaptador,cable".into() };
+        let sale = DemoAction::PosSale {
+            query: "adaptador,cable".into(),
+        };
         let step = SaleStep::after_turn(None, Some(&sale), false);
         assert_eq!(step, Some(SaleStep::Charge));
         let step = SaleStep::after_turn(step, Some(&DemoAction::PosPay), false);
@@ -100,36 +106,63 @@ mod tests {
         // the explanation turn has no action and leaves the receipt open for an e-mail
         let step = SaleStep::after_turn(step, None, false);
         assert_eq!(step, Some(SaleStep::AwaitEmail));
-        let email = DemoAction::SendReceiptEmail { email: "rosa@gmail.com".into() };
+        let email = DemoAction::SendReceiptEmail {
+            email: "rosa@gmail.com".into(),
+        };
         let step = SaleStep::after_turn(step, Some(&email), false);
         assert_eq!(step, Some(SaleStep::NewSale));
-        assert_eq!(step.and_then(SaleStep::action), Some(DemoAction::CloseDialog));
-        assert_eq!(SaleStep::after_turn(step, Some(&DemoAction::CloseDialog), false), None);
+        assert_eq!(
+            step.and_then(SaleStep::action),
+            Some(DemoAction::CloseDialog)
+        );
+        assert_eq!(
+            SaleStep::after_turn(step, Some(&DemoAction::CloseDialog), false),
+            None
+        );
     }
 
     #[test]
     fn without_an_email_the_receipt_is_closed() {
         assert_eq!(SaleStep::AwaitEmail.action(), Some(DemoAction::CloseDialog));
         assert_eq!(
-            SaleStep::after_turn(Some(SaleStep::AwaitEmail), Some(&DemoAction::CloseDialog), false),
+            SaleStep::after_turn(
+                Some(SaleStep::AwaitEmail),
+                Some(&DemoAction::CloseDialog),
+                false
+            ),
             None
         );
     }
 
     #[test]
     fn a_step_without_its_action_stays_pending() {
-        assert_eq!(SaleStep::after_turn(Some(SaleStep::Charge), None, false), Some(SaleStep::Charge));
         assert_eq!(
-            SaleStep::after_turn(Some(SaleStep::Charge), Some(&DemoAction::Scroll { down: true }), false),
+            SaleStep::after_turn(Some(SaleStep::Charge), None, false),
+            Some(SaleStep::Charge)
+        );
+        assert_eq!(
+            SaleStep::after_turn(
+                Some(SaleStep::Charge),
+                Some(&DemoAction::Scroll { down: true }),
+                false
+            ),
             Some(SaleStep::Charge)
         );
     }
 
     #[test]
     fn leaving_the_pos_or_another_action_ends_the_sale() {
-        assert_eq!(SaleStep::after_turn(Some(SaleStep::Charge), None, true), None);
-        let other = DemoAction::SearchProduct { query: "cable".into() };
-        assert_eq!(SaleStep::after_turn(Some(SaleStep::NewSale), Some(&other), false), None);
+        assert_eq!(
+            SaleStep::after_turn(Some(SaleStep::Charge), None, true),
+            None
+        );
+        let other = DemoAction::SearchProduct {
+            query: "cable".into(),
+        };
+        assert_eq!(
+            SaleStep::after_turn(Some(SaleStep::NewSale), Some(&other), false),
+            None
+        );
     }
 
     #[test]

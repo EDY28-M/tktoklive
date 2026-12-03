@@ -147,13 +147,32 @@ mod tests {
 
     #[test]
     fn the_shipped_catalog_parses_and_covers_the_main_modules() {
-        let json = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../knowledge/portal_routes.json"))
-            .expect("knowledge/portal_routes.json");
+        let json = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../knowledge/portal_routes.json"
+        ))
+        .expect("knowledge/portal_routes.json");
         let catalog = PortalCatalog::from_json(&json).unwrap();
-        assert!(catalog.routes.len() > 100, "{} routes", catalog.routes.len());
-        assert!(catalog.products.len() >= 20, "{} products", catalog.products.len());
+        assert!(
+            catalog.routes.len() > 100,
+            "{} routes",
+            catalog.routes.len()
+        );
+        assert!(
+            catalog.products.len() >= 20,
+            "{} products",
+            catalog.products.len()
+        );
         assert!(catalog.render_es().contains("PRODUCTOS DEL SISTEMA DEMO"));
-        for route in ["/pos", "/documents/create", "/persons/customers", "/purchases", "/reports/kardex", "/ecommerce/configuration", "/list-settings"] {
+        for route in [
+            "/pos",
+            "/documents/create",
+            "/persons/customers",
+            "/purchases",
+            "/reports/kardex",
+            "/ecommerce/configuration",
+            "/list-settings",
+        ] {
             assert!(catalog.contains(route), "missing {route}");
         }
     }

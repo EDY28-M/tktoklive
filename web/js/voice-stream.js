@@ -1,15 +1,15 @@
 // Streamed voice of Valentina for pages without the 3D stage (the configuration page with the chat simulator), and
 // the tab-to-tab presence signal that keeps the voice from playing twice.
 //
-// The live studio (/) plays the voice with the avatar's lip-sync. While its audio is running it announces itself on
-// a BroadcastChannel; any other page only plays the voice when no studio is announcing, so the operator hears it once
-// wherever they are working.
+// The floating macOS presenter plays the voice with the avatar's lip-sync (the server reports it through
+// /api/desktop). A browser tab that also mounts the stage announces itself on a BroadcastChannel; any other page only
+// plays the voice when neither the app nor another stage tab is playing it, so the operator hears it once.
 
 const CHANNEL = 'valentina-voice';
 const HEARTBEAT_MS = 1500;
 const PRESENCE_TTL_MS = 4000;
-/** Audio buffered before a streamed turn starts playing; absorbs network jitter between chunks. */
-const STREAM_PREROLL_S = 0.3;
+/** Audio buffered before a streamed turn starts playing, and again after an underrun. Same value as the avatar stage. */
+const STREAM_PREROLL_S = 0.6;
 
 /** Little-endian 16-bit PCM (base64) to Web Audio floats. */
 export function decodePcm16(base64) {
@@ -31,7 +31,7 @@ function channel() {
   }
 }
 
-/** Live studio: announces, while `isPlaying()` is true, that this page is the one playing the voice. */
+/** A stage tab: announces, while `isPlaying()` is true, that this page is the one playing the voice. */
 export function announceVoicePlayer(isPlaying) {
   const bus = channel();
   if (!bus) return;
@@ -40,7 +40,7 @@ export function announceVoicePlayer(isPlaying) {
   }, HEARTBEAT_MS);
 }
 
-/** Whether a live studio with running audio announced itself recently (in another tab or window). */
+/** Whether another stage tab with running audio announced itself recently. */
 export function watchVoicePlayers() {
   const bus = channel();
   let lastSeen = 0;
@@ -58,6 +58,9 @@ export class VoiceStream {
     this.ctx = null;
     this.turn = null; // { id, nextAt, sources }
     this.lastId = null;
+    this.muted = false;
+    this.keepAlive = null;
+    this.watchdog = null;
     // Browsers only start audio after a user gesture: the first click or key on the page (e.g. «Enviar») unlocks it.
     const unlock = () => this.context();
     window.addEventListener('pointerdown', unlock, { passive: true });
@@ -65,9 +68,57 @@ export class VoiceStream {
   }
 
   context() {
-    if (!this.ctx) this.ctx = new AudioContext({ latencyHint: 'interactive' });
-    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    if (!this.ctx) {
+      this.ctx = new AudioContext({ latencyHint: 'interactive' });
+      this.installAudioLifecycle();
+    }
+    if (this.ctx.state !== 'running') {
+      try {
+        this.ctx.resume().catch(() => {});
+      } catch (_) {}
+    }
     return this.ctx;
+  }
+
+  ensureKeepAlive() {
+    if (!this.ctx || this.keepAlive) return;
+    try {
+      // Same trick as the avatar stage: keep WebKit from suspending the context between streamed turns.
+      const oscillator = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = 30;
+      gain.gain.value = 0.00001;
+      oscillator.connect(gain);
+      gain.connect(this.ctx.destination);
+      oscillator.start();
+      this.keepAlive = oscillator;
+    } catch (_) {}
+  }
+
+  installAudioLifecycle() {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    ctx.addEventListener('statechange', () => {
+      if (ctx.state === 'running') {
+        this.ensureKeepAlive();
+      } else if (!this.muted) {
+        setTimeout(() => this.context(), 120);
+        setTimeout(() => this.context(), 900);
+      }
+    });
+    this.ensureKeepAlive();
+    if (!this.watchdog) {
+      this.watchdog = setInterval(() => {
+        if (!this.muted && this.ctx && this.ctx.state !== 'running') this.context();
+      }, 1800);
+    }
+  }
+
+  setMuted(muted) {
+    this.muted = Boolean(muted);
+    if (this.muted) this.stop();
+    else this.context();
   }
 
   get running() {
@@ -83,6 +134,7 @@ export class VoiceStream {
   }
 
   pushChunk(chunk) {
+    if (this.muted) return;
     const turn = this.turn;
     if (!turn || chunk.turn_id !== turn.id) return;
     const pcm = decodePcm16(chunk.pcm_base64);
@@ -94,7 +146,10 @@ export class VoiceStream {
     const buffer = ctx.createBuffer(1, pcm.length, chunk.sample_rate);
     buffer.copyToChannel(pcm, 0);
     const now = ctx.currentTime;
-    if (turn.nextAt < now + 0.03) turn.nextAt = now + STREAM_PREROLL_S;
+    if (turn.nextAt < now + 0.03) {
+      // First chunk: the server's adaptive buffer (`preroll_ms`); later underruns rebuffer with the same floor.
+      turn.nextAt = now + Math.max(STREAM_PREROLL_S, (Number(chunk.preroll_ms) || 0) / 1000);
+    }
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(ctx.destination);

@@ -105,6 +105,22 @@ test('real rig follows director poses; all four limb directions stay in the same
   assert.equal(body.pose, 'relaxed');
 });
 
+test('fixed 3/4 orientation keeps the body and head on the same angle', () => {
+  const body = new BodyLanguage(openRig());
+  const fixed = { ...baseCue, gaze: 'screen', orientation: 'three_quarter' };
+  settle(body, 0, 120, fixed);
+  body.b.head.updateWorldMatrix(true, false);
+  const firstYaw = spanYaw(body.b.head);
+  assert.ok(body.bodyYaw > 0.20, 'body holds the 3/4 angle');
+  settle(body, 121, 240, { ...fixed, gaze: 'chat_feed' });
+  body.b.head.updateWorldMatrix(true, false);
+  const secondYaw = spanYaw(body.b.head);
+  assert.ok(Math.abs(secondYaw - firstYaw) < 0.06, 'the head does not flip to the opposite side');
+  body.setOrientation('front');
+  settle(body, 241, 400, { ...fixed, orientation: 'front' });
+  assert.ok(Math.abs(body.bodyYaw) < 0.04, 'front mode faces the camera');
+});
+
 test('missing forearm still allows a gentler explicit turn in reduced-motion mode', () => {
   const rig = openRig();
   rig.getObjectByName('mixamorigLeftForeArm').removeFromParent();

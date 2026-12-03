@@ -60,6 +60,8 @@ pub enum Trigger {
     Operator,
     /// A thread was left open and there is room to pick it up.
     ResumeThread,
+    /// A gift, a new follower or a share arrived: the presenter may acknowledge it.
+    LiveActivity,
 }
 
 impl Trigger {
@@ -71,6 +73,7 @@ impl Trigger {
             Self::TurnFinished => "turno terminado",
             Self::Operator => "orden del operador",
             Self::ResumeThread => "retomar conversación",
+            Self::LiveActivity => "actividad en vivo (regalo, seguidor o compartido)",
         }
     }
 }
@@ -141,9 +144,32 @@ pub struct Perception {
     /// Next stop of the guided system tour (`crate::tour::SYSTEM_TOUR`; its length = the closing turn), if one runs.
     #[serde(default)]
     pub tour_next: Option<usize>,
+    /// Access demo in progress: the portal login is on screen and this turn signs back in (`crate::session_flow`).
+    #[serde(default)]
+    pub session_next: bool,
+    /// Guided company-configuration walkthrough: index of the next tab/selector step (`crate::company_flow`).
+    #[serde(default)]
+    pub company_next: Option<usize>,
+    /// Guided users/roles/permissions walkthrough: index of the next step (`crate::users_flow`).
+    #[serde(default)]
+    pub users_next: Option<usize>,
     /// What the latest live actions really did on screen, read back from the portal ("hace 8 s: carrito: ...").
     #[serde(default)]
     pub screen_facts: Vec<String>,
+    /// Screens shown recently (raw routes, newest last): do not repeat them on a voluntary turn.
+    #[serde(default)]
+    pub recent_routes: Vec<String>,
+    /// Verified module routes not shown yet in this live: the rotation prefers them.
+    #[serde(default)]
+    pub pending_routes: Vec<String>,
+    /// Module coverage counters for the rotation prompt.
+    #[serde(default)]
+    pub modules_shown: u32,
+    #[serde(default)]
+    pub modules_total: u32,
+    /// Guided opening of the broadcast (dashboard -> POS sale -> billing/SUNAT): what this turn should show.
+    #[serde(default)]
+    pub opening_guidance: Option<String>,
     pub current_scene: Option<String>,
     pub secs_since_last_offer: Option<u64>,
     pub commercial_cooldown_secs: u64,
@@ -152,16 +178,36 @@ pub struct Perception {
     /// True when the current speech is an explanation or feature demo (worth not interrupting for a "hola").
     pub speaking_is_useful: bool,
     pub known_viewers: Vec<ViewerView>,
-    /// Only set when the real TikTok integration reports them; never invented.
+    /// Only set when a live connector reports them; never invented.
     pub viewer_count: Option<u64>,
     pub likes: Option<u64>,
+    /// Latest real gift ("en tiktok, rosa envió Rosa x5 hace 12 s"), sanitized; None when there is none.
+    #[serde(default)]
+    pub recent_gift: Option<String>,
+    /// New followers reported by the live connectors during this broadcast.
+    #[serde(default)]
+    pub followers: Option<u64>,
+    /// Names of the new followers, sanitized (empty when the platform reports no names).
+    #[serde(default)]
+    pub follower_names: Vec<String>,
+    /// Names of viewers that entered the stream, sanitized (empty when the platform reports no joins).
+    #[serde(default)]
+    pub viewer_names: Vec<String>,
+    /// Sanitized recent gifts/follows/shares/joins ("rosa es nuevo seguidor en tiktok hace 8 s").
+    #[serde(default)]
+    pub live_activity: Vec<String>,
     pub ai_provider: String,
 }
 
 impl Perception {
-    /// A guided demonstration is running on screen (a sale or the system tour): its steps follow each other closely.
+    /// A guided demonstration is running on screen (a sale, the system tour or the access demo): its steps follow
+    /// each other closely.
     pub fn guided_demo(&self) -> bool {
-        self.demo_step.is_some() || self.tour_next.is_some()
+        self.demo_step.is_some()
+            || self.tour_next.is_some()
+            || self.session_next
+            || self.company_next.is_some()
+            || self.users_next.is_some()
     }
 
     /// Renders the perception block for the decision prompt.
@@ -178,6 +224,9 @@ impl Perception {
             "DISPARADOR DE ESTA DECISIÓN: {}.\n",
             self.trigger.label_es()
         ));
+        if let Some(guidance) = &self.opening_guidance {
+            out.push_str(&format!("APERTURA GUIADA: {guidance}\n"));
+        }
 
         let activity = if self.comments_last_3min == 0 {
             "sin actividad en 3 minutos".to_string()
@@ -298,6 +347,26 @@ impl Perception {
         } else {
             out.push_str("PANTALLA: sin módulo abierto.");
         }
+        if self.modules_total > 0 {
+            out.push_str(&format!(
+                "ROTACIÓN DE MÓDULOS: {} de {} módulos mostrados en este live.",
+                self.modules_shown, self.modules_total
+            ));
+            if !self.pending_routes.is_empty() {
+                let pending: Vec<String> = self.pending_routes.iter().take(8).cloned().collect();
+                out.push_str(&format!(
+                    " PANTALLAS QUE AÚN NO MOSTRASTE: {}.",
+                    pending.join(" · ")
+                ));
+            }
+            if !self.recent_routes.is_empty() {
+                out.push_str(&format!(
+                    " PANTALLAS RECIENTES (no las repitas si no te lo pide un espectador): {}.",
+                    self.recent_routes.join(" · ")
+                ));
+            }
+            out.push_str(" En un turno que no responde a nadie, elige una pantalla distinta: el público quiere ver todo el sistema, no el mismo módulo otra vez.\n");
+        }
         if let Some(scene) = &self.current_scene {
             out.push_str(&format!(" Escena: {scene}."));
         }
@@ -321,9 +390,30 @@ impl Perception {
             out.push_str(&crate::tour::guidance_es(next));
             out.push('\n');
         }
+        if self.session_next {
+            out.push_str(crate::session_flow::guidance_es());
+            out.push('\n');
+        }
+        if let Some(next) = self.company_next {
+            out.push_str(crate::company_flow::guidance_es(next));
+            out.push('\n');
+        }
+        if let Some(next) = self.users_next {
+            out.push_str(crate::users_flow::guidance_es(next));
+            out.push('\n');
+        }
         if let Some(step) = self.demo_step {
             out.push_str(step.guidance_es());
             out.push_str(" Termina la venta antes de cambiar de pantalla, salvo que alguien pida otra cosa.\n");
+        }
+        if self.trigger == Trigger::IdleTimer
+            && self.demo_step.is_none()
+            && self.tour_next.is_none()
+            && !self.session_next
+            && self.company_next.is_none()
+            && self.users_next.is_none()
+        {
+            out.push_str("SIN COMENTARIOS: la pantalla vuelve al panel /dashboard; si hablas, háblalo del panel o de un tema propio, sin abrir otras pantallas.\n");
         }
 
         match self.secs_since_last_offer {
@@ -355,12 +445,45 @@ impl Perception {
         }
 
         out.push_str(&format!(
-            "HERRAMIENTAS DISPONIBLES: cualquier pantalla del MAPA DEL PORTAL (pg=), una acción en vivo por turno (act=: buscar, ruc, tab, clic, venta, pagar, correo, cerrar, recorrido, bajar, subir), expresiones ({}), gestos, mirada, escenas, silencio. Nada de shell, enlaces externos ni código.\n",
+            "HERRAMIENTAS DISPONIBLES: cualquier pantalla del MAPA DEL PORTAL (pg=), una acción en vivo por turno (act=: buscar, ruc, tab, clic, selector, opcion, venta, pagar, correo, cerrar, recorrido, sesion, entrar, empresa, usuarios, bajar, subir), expresiones ({}), gestos, mirada, escenas, silencio. Nada de shell, enlaces externos ni código.\n",
             crate::decision::Mood::ALL.len()
         ));
+        if let Some(gift) = &self.recent_gift {
+            out.push_str(&format!(
+                "REGALO RECIENTE: {gift}. Agradécelo en una frase si encaja; nunca pidas más.\n"
+            ));
+        }
+        if let Some(followers) = self.followers.filter(|total| *total > 0) {
+            out.push_str(&format!(
+                "NUEVOS SEGUIDORES EN ESTA TRANSMISIÓN: {followers}"
+            ));
+            if self.follower_names.is_empty() {
+                out.push_str(".\n");
+            } else {
+                out.push_str(&format!(
+                    " ({}); puedes saludarlos por su nombre, sin inventar otros.\n",
+                    self.follower_names.join(", ")
+                ));
+            }
+        }
+        if !self.viewer_names.is_empty() {
+            out.push_str(&format!(
+                "ESPECTADORES QUE ENTRARON: {}; puedes darles la bienvenida por su nombre.\n",
+                self.viewer_names.join(", ")
+            ));
+        }
+        if !self.live_activity.is_empty() {
+            out.push_str(&format!(
+                "ACTIVIDAD EN VIVO: {}.\n",
+                self.live_activity.join("; ")
+            ));
+            out.push_str(
+                "Si encaja, saluda o agradece esa actividad real con una frase; nunca inventes nombres ni cifras.\n",
+            );
+        }
         match (self.viewer_count, self.likes) {
             (None, None) => out.push_str(
-                "MÉTRICAS: la integración de TikTok de este despliegue no informa espectadores, likes ni regalos; no inventes cifras.\n",
+                "MÉTRICAS: la conexión en vivo de este despliegue no informa espectadores ni likes; no inventes cifras.\n",
             ),
             _ => {
                 if let Some(viewers) = self.viewer_count {
@@ -613,7 +736,15 @@ mod tests {
             secs_on_screen: None,
             demo_step: None,
             tour_next: None,
+            session_next: false,
+            company_next: None,
+            users_next: None,
             screen_facts: vec![],
+            recent_routes: Vec::new(),
+            pending_routes: Vec::new(),
+            modules_shown: 0,
+            modules_total: 0,
+            opening_guidance: None,
             current_scene: Some("demo".into()),
             secs_since_last_offer: Some(400),
             commercial_cooldown_secs: 240,
@@ -629,6 +760,11 @@ mod tests {
             }],
             viewer_count: None,
             likes: None,
+            recent_gift: None,
+            followers: None,
+            follower_names: Vec::new(),
+            viewer_names: Vec::new(),
+            live_activity: Vec::new(),
             ai_provider: "opencode/deepseek-v4.1-flash".into(),
         }
     }

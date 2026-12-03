@@ -14,16 +14,20 @@
 //! The crate is synchronous and side-effect free except for memory persistence, so the orchestrator can host it
 //! inside its existing async runtime without extra dependencies.
 
+pub mod company_flow;
 pub mod decision;
 pub mod demo_flow;
 pub mod memory;
+pub mod opening;
 pub mod perception;
 pub mod portal;
 pub mod prompt;
 pub mod quality;
 pub mod scheduler;
+pub mod session_flow;
 pub mod timeutil;
 pub mod tour;
+pub mod users_flow;
 
 pub use decision::{
     parse_header_line, Capability, Decision, DecisionHeader, DecisionSource, FrameParser,

@@ -165,6 +165,7 @@ export class BodyLanguage {
     }
     this.pose = 'relaxed';
     this.prevPose = 'relaxed';
+    this.orientation = 'auto'; // 'three_quarter' | 'front' | 'auto'
     this.targets = null;
     this.t = 0;
     this.nextPoseAt = 0;
@@ -186,6 +187,11 @@ export class BodyLanguage {
     this._t1 = new THREE.Vector3(); this._t2 = new THREE.Vector3();
     this._goalU = new THREE.Vector3(); this._goalF = new THREE.Vector3(); this._goalP = new THREE.Vector3();
     this.buildTargets('relaxed', 0);
+  }
+
+  /** Fix the body/head orientation; `auto` restores the conversational look-around. */
+  setOrientation(mode) {
+    this.orientation = ['three_quarter', 'front', 'auto'].includes(mode) ? mode : 'auto';
   }
 
   /** Force a pose by name (see POSES), e.g. from the director's gesture cue. */
@@ -266,9 +272,14 @@ export class BodyLanguage {
     this.lastGaze = ctx.gaze;
     this.wasSpeaking = ctx.speaking;
 
-    // Eyes lead, then head, then torso; all turn to the same side.
-    const pointing = ctx.gaze === 'screen' || this.pose === 'pointScreen';
-    const yawGoal = (pointing ? 0.25 : gaze.yaw * 0.35) + Math.sin(t * 0.23) * 0.035;
+    // Eyes lead, then head, then torso; all turn to the same side. A fixed orientation pins the body and head so the
+    // operator's chosen angle never flips to the other side, even when a cue points at the screen.
+    const orientation = ctx.orientation || this.orientation;
+    const fixedYaw = orientation === 'three_quarter' ? 0.28 : orientation === 'front' ? 0 : null;
+    const pointing = fixedYaw === null && (ctx.gaze === 'screen' || this.pose === 'pointScreen');
+    const yawGoal = fixedYaw !== null
+      ? fixedYaw
+      : (pointing ? 0.25 : gaze.yaw * 0.35) + Math.sin(t * 0.23) * 0.035;
     this.bodyYaw += (yawGoal * motion - this.bodyYaw) * k(2.4);
     const breath = Math.sin(t * 1.9) * motion;
     const turnBone = this.b.hips || this.b.spine || this.b.chest;
@@ -277,13 +288,16 @@ export class BodyLanguage {
     this.aimEuler(this.b.chest, breath * 0.012, turnBone === this.b.chest ? this.bodyYaw : 0, 0);
 
     // ---- head: preset attitude + look-arounds + nods on stressed syllables + tilt while talking
-    if (t > this.look.next) {
+    if (fixedYaw === null && t > this.look.next) {
       const idle = !ctx.speaking;
       this.look = {
         yaw: (Math.random() - 0.5) * (idle ? 0.20 : 0.12),
         pitch: (Math.random() - 0.5) * (idle ? 0.08 : 0.05),
         next: t + (idle ? 2.5 + Math.random() * 3.5 : 1.2 + Math.random() * 2.0),
       };
+    } else if (fixedYaw !== null) {
+      this.look.yaw = 0;
+      this.look.pitch = 0;
     }
     if (onset) this.nod = Math.min(1, this.nod + rising * 4);
     this.prevStress = ctx.stress;
@@ -294,7 +308,7 @@ export class BodyLanguage {
     const listenTilt = this.gesture === 'head_tilt_listen' && cueAge < 2.6 ? 0.12 : 0;
     const goal = {
       x: ht.x * 0.65 + gaze.pitch + this.look.pitch + cueNod + this.nod * 0.09 + (ctx.speaking ? ctx.jaw * 0.045 : 0),
-      y: gaze.yaw + ht.y * 0.45 + this.look.yaw,
+      y: fixedYaw !== null ? fixedYaw * 0.82 + ht.y * 0.45 : gaze.yaw + ht.y * 0.45 + this.look.yaw,
       z: ht.z * 0.55 + listenTilt + (ctx.speaking ? Math.sin(t * 0.9) * 0.035 : Math.cos(t * 0.7) * 0.015),
     };
     for (const a of ['x', 'y', 'z']) this.head[a] += (goal[a] * motion - this.head[a]) * k(6);

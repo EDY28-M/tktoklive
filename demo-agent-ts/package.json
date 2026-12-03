@@ -9,7 +9,7 @@
   "scripts": {
     "mirror": "node mirror.ts",
     "mirror:login": "node mirror.ts --headed",
-    "test": "node --test mirror.test.ts actions.test.ts",
+    "test": "node --test mirror.test.ts actions.test.ts journal.test.ts",
     "crawl": "node crawl_routes.ts"
   },
   "dependencies": {

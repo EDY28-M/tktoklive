@@ -41,6 +41,11 @@ pub struct RuntimeSettings {
     pub silence_hold_secs: Option<f64>,
     pub llm_calls_per_min: Option<u32>,
     pub token_budget_hour: Option<u64>,
+    /// Live chat sources for the operator-managed bridge (empty clears the source).
+    pub live_tiktok_user: Option<String>,
+    pub live_twitch_channel: Option<String>,
+    /// Start the live bridge with the orchestrator when a source is configured.
+    pub live_auto_start: Option<bool>,
     /// Unix seconds of the last accepted update (informational).
     #[serde(default)]
     pub updated_unix: u64,
@@ -125,6 +130,9 @@ impl RuntimeSettings {
             silence_hold_secs,
             llm_calls_per_min,
             token_budget_hour,
+            live_tiktok_user,
+            live_twitch_channel,
+            live_auto_start,
         );
     }
 
@@ -207,6 +215,12 @@ impl RuntimeSettings {
                 ));
             }
         }
+        if let Some(user) = self.live_tiktok_user.as_deref() {
+            validate_live_handle(user, "usuario de TikTok")?;
+        }
+        if let Some(channel) = self.live_twitch_channel.as_deref() {
+            validate_live_handle(channel, "canal de Twitch")?;
+        }
         if let Some(budget) = self.token_budget_hour {
             if !(10_000..=10_000_000).contains(&budget) {
                 return Err(format!(
@@ -278,6 +292,29 @@ impl RuntimeSettings {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(DEFAULT_PATH))
     }
+}
+
+/// Live handles may be a comma-separated list; empty entries are tolerated so a source can be cleared.
+fn validate_live_handle(value: &str, what: &str) -> Result<(), String> {
+    if value.chars().count() > 200 {
+        return Err(format!("{what} es demasiado largo (máximo 200 caracteres)"));
+    }
+    for entry in value.split(',') {
+        let name = entry.trim().trim_start_matches('@').trim_start_matches('#');
+        if name.is_empty() {
+            continue;
+        }
+        if name.chars().count() > 64 {
+            return Err(format!("{what} debe tener entre 1 y 64 caracteres: {name}"));
+        }
+        let valid = name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        if !valid {
+            return Err(format!("{what} contiene caracteres no permitidos: {name}"));
+        }
+    }
+    Ok(())
 }
 
 fn validate_model_name(value: &str, what: &str) -> Result<(), String> {

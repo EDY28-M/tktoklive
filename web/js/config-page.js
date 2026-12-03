@@ -1,5 +1,5 @@
 // Configuration page (admin theme): operator controls, agent telemetry and runtime settings.
-// The live studio (/) only shows the face and the demo browser; everything else is here.
+// The floating presenter app and the real Chrome demo are separate apps; the Escritorio page only reports them.
 
 import { buildAgentView, liveElapsedLabel } from '/js/agent-panel.js';
 import { VoiceStream, watchVoicePlayers } from '/js/voice-stream.js';
@@ -44,6 +44,24 @@ const TAB_HASHES = {
 };
 
 const statusEl = document.getElementById('cfg-status');
+
+// Live platform admin (bridge lifecycle + telemetry).
+const liveBadge = document.getElementById('live-bridge-badge');
+const liveState = document.getElementById('live-bridge-state');
+const livePlatformsEl = document.getElementById('live-admin-platforms');
+const liveViewers = document.getElementById('live-admin-viewers');
+const liveLikes = document.getElementById('live-admin-likes');
+const liveFollowers = document.getElementById('live-admin-followers');
+const liveViewerNames = document.getElementById('live-admin-viewer-names');
+const liveGift = document.getElementById('live-admin-gift');
+const liveActivity = document.getElementById('live-admin-activity');
+const liveHint = document.getElementById('live-admin-hint');
+const liveStatus = document.getElementById('live-admin-status');
+const liveTikTokInput = document.getElementById('live-tiktok-user');
+const liveTwitchInput = document.getElementById('live-twitch-channel');
+const liveAutoStart = document.getElementById('live-auto-start');
+const liveStartButton = document.getElementById('live-start');
+const liveStopButton = document.getElementById('live-stop');
 const errorsEl = document.getElementById('cfg-errors');
 const agentRows = document.getElementById('agent-rows');
 const agentRowsMore = document.getElementById('agent-rows-more');
@@ -96,6 +114,138 @@ window.addEventListener('hashchange', () => {
   if (tab) activateTab(tab, window.location.hash);
 });
 
+
+// ------------------------------------------------------------- live admin
+function fillLiveForm() {
+  if (!currentConfig || !liveTikTokInput) return;
+  const settings = currentConfig.settings || {};
+  liveTikTokInput.value = settings.live_tiktok_user || '';
+  liveTwitchInput.value = settings.live_twitch_channel || '';
+  liveAutoStart.checked = settings.live_auto_start !== false;
+}
+
+function setLiveHint(text) {
+  if (liveHint) liveHint.textContent = text;
+}
+
+function setLiveStatus(text, tone) {
+  if (!liveStatus) return;
+  liveStatus.textContent = text || '';
+  liveStatus.classList.remove('is-ok', 'is-warn', 'is-bad');
+  if (tone) liveStatus.classList.add('is-' + tone);
+}
+
+function renderLiveAdmin(bridge, live) {
+  if (!liveBadge) return;
+  const running = Boolean(bridge && bridge.running);
+  const dependencies = bridge ? bridge.dependencies !== false : true;
+  if (!dependencies) {
+    liveBadge.textContent = 'faltan dependencias';
+    liveBadge.className = 'system-badge is-bad';
+    setLiveHint('Instala el puente una vez: npm --prefix live-bridge install');
+  } else {
+    liveBadge.textContent = running ? 'en vivo' : 'detenido';
+    liveBadge.className = 'system-badge ' + (running ? 'is-ok' : 'is-muted');
+  }
+  if (liveState) {
+    const parts = [];
+    if (running) {
+      parts.push('corriendo');
+      if (bridge.pid) parts.push('PID ' + bridge.pid);
+      const sources = bridge.sources || {};
+      const names = [
+        ...(sources.tiktok || []).map((name) => 'TikTok @' + name),
+        ...(sources.twitch || []).map((name) => 'Twitch #' + name),
+      ];
+      if (names.length) parts.push(names.join(' · '));
+    } else if (bridge && bridge.error) {
+      parts.push(bridge.error);
+    } else {
+      parts.push('detenido');
+    }
+    liveState.textContent = parts.join(' · ');
+  }
+  const platforms = Object.entries((live && live.platforms) || {});
+  const connected = platforms.filter(([, stats]) => stats.connected).map(([name]) => name);
+  if (livePlatformsEl) {
+    livePlatformsEl.textContent = platforms.length
+      ? platforms.map(([name, stats]) => name + (stats.connected ? '' : ' (inactiva)')).join(', ')
+      : '—';
+  }
+  if (liveViewers) liveViewers.textContent = live && live.viewers != null ? String(live.viewers) : '—';
+  if (liveLikes) liveLikes.textContent = live && live.likes ? String(live.likes) : '—';
+  if (liveFollowers) {
+    const count = Number((live && live.followers) || 0);
+    const names = (live && Array.isArray(live.follower_names) && live.follower_names) || [];
+    liveFollowers.textContent = count ? count + (names.length ? ' · ' + names.join(', ') : '') : '—';
+  }
+  if (liveViewerNames) {
+    const names = (live && Array.isArray(live.viewer_names) && live.viewer_names) || [];
+    liveViewerNames.textContent = names.length ? names.join(', ') : '—';
+  }
+  if (liveGift) liveGift.textContent = (live && live.recent_gift) || '—';
+  if (liveActivity) {
+    liveActivity.textContent = live && Array.isArray(live.recent_activity) && live.recent_activity.length
+      ? live.recent_activity.join('; ')
+      : '—';
+  }
+  if (liveStartButton) liveStartButton.disabled = running || !dependencies;
+  if (liveStopButton) liveStopButton.disabled = !running;
+  if (dependencies && !platforms.length) {
+    setLiveHint('Escribe tu usuario de TikTok o tu canal de Twitch, guarda e inicia el puente.');
+  } else if (connected.length) {
+    setLiveHint('Conectado a ' + connected.join(', ') + '. El agente ya recibe comentarios y métricas reales.');
+  }
+}
+
+async function refreshLiveAdmin() {
+  try {
+    const [bridge, live] = await Promise.all([request('/api/live/bridge'), request('/api/live')]);
+    renderLiveAdmin(bridge.ok ? bridge.body : null, live.ok ? live.body : null);
+  } catch (_) {
+    // the orchestrator is restarting; the next tick retries
+  }
+}
+
+async function saveLiveSettings() {
+  setLiveStatus('Guardando…');
+  const patch = {
+    live_tiktok_user: liveTikTokInput.value.trim(),
+    live_twitch_channel: liveTwitchInput.value.trim(),
+    live_auto_start: liveAutoStart.checked,
+  };
+  const response = await request('/api/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  if (!response.ok) {
+    setLiveStatus(response.body.error || 'No se pudo guardar', 'error');
+    return;
+  }
+  currentConfig = response.body.config || currentConfig;
+  fillLiveForm();
+  setLiveStatus('Nombres guardados.', 'ok');
+  await refreshLiveAdmin();
+}
+
+async function bridgeAction(action) {
+  setLiveStatus(action === 'start' ? 'Iniciando el puente…' : 'Deteniendo…');
+  const response = await request('/api/live/bridge', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action }),
+  });
+  const bridge = response.body.bridge || null;
+  const live = await request('/api/live');
+  renderLiveAdmin(bridge, live.ok ? live.body : null);
+  if (!response.ok) {
+    const tail = bridge && Array.isArray(bridge.log_tail) && bridge.log_tail.length ? ' · ' + bridge.log_tail.join(' | ') : '';
+    setLiveStatus((response.body.error || 'No se pudo cambiar el estado') + tail, 'error');
+    return;
+  }
+  setLiveStatus(action === 'start' ? 'Puente iniciado.' : 'Puente detenido.', 'ok');
+}
 async function request(path, options) {
   const response = await fetch(path, options);
   const body = await response.json().catch(() => ({}));
@@ -289,6 +439,7 @@ async function loadConfig() {
   renderProviderSelect();
   await loadModels(values.provider, values.model);
   fillForm();
+  fillLiveForm();
   renderSecrets();
   renderEffective();
   setStatus('Configuración cargada', 'ok');
@@ -318,6 +469,7 @@ async function submitConfig(event) {
   const values = settingsFormValues(currentConfig);
   await loadModels(values.provider, values.model);
   fillForm();
+  fillLiveForm();
   renderSecrets();
   renderEffective();
   setStatus('Guardado y aplicado', 'ok');
@@ -337,6 +489,7 @@ async function resetConfig() {
   const values = settingsFormValues(currentConfig);
   await loadModels(values.provider, values.model);
   fillForm();
+  fillLiveForm();
   renderSecrets();
   renderEffective();
   setStatus('Valores restaurados desde el entorno', 'ok');
@@ -400,6 +553,79 @@ function highlightExpression(key) {
   });
 }
 
+const EXPRESSION_LABELS = {
+  alegre: 'Alegre',
+  carismatica: 'Carismática',
+  confiada: 'Confiada',
+  pensativa: 'Pensativa',
+  sorprendida: 'Sorprendida',
+  preocupada: 'Preocupada',
+};
+const exprLockState = document.getElementById('expr-lock-state');
+const exprAutoButton = document.getElementById('expr-auto');
+const orientationButtons = Array.from(document.querySelectorAll('[data-orientation]'));
+let expressionLocked = false;
+let lockedExpression = null;
+let orientationMode = 'three_quarter';
+
+function expressionLabel(key) {
+  return EXPRESSION_LABELS[key] || key || '';
+}
+
+/** A card click pins the expression; the server keeps it for every following turn until «Automático». */
+function setExpressionLock(locked, expression = null) {
+  expressionLocked = Boolean(locked);
+  lockedExpression = expressionLocked ? expression : null;
+  if (exprLockState) {
+    exprLockState.textContent = expressionLocked ? 'Fija: ' + expressionLabel(lockedExpression) : 'Automático';
+    exprLockState.classList.remove('is-ok', 'is-warn', 'is-muted');
+    exprLockState.classList.add(expressionLocked ? 'is-ok' : 'is-muted');
+  }
+  exprAutoButton?.classList.toggle('is-active', !expressionLocked);
+  if (expressionLocked && lockedExpression) highlightExpression(lockedExpression);
+}
+
+async function refreshExpressionLock() {
+  try {
+    const response = await request('/api/expression', { cache: 'no-store' });
+    if (response.ok && response.body) {
+      setExpressionLock(Boolean(response.body.locked), response.body.expression || null);
+    }
+  } catch (_) {}
+}
+
+async function unlockExpression() {
+  setExpressionLock(false);
+  await request('/api/expression', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expression: 'auto', unlock: true }),
+  });
+}
+
+function applyOrientation(mode) {
+  orientationMode = ['three_quarter', 'front', 'auto'].includes(mode) ? mode : 'auto';
+  orientationButtons.forEach((button) => {
+    button.classList.toggle('is-active', button.dataset.orientation === orientationMode);
+  });
+}
+
+async function setOrientation(mode) {
+  applyOrientation(mode);
+  await request('/api/orientation', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: orientationMode }),
+  });
+}
+
+async function refreshOrientation() {
+  try {
+    const response = await request('/api/orientation', { cache: 'no-store' });
+    if (response.ok && response.body && response.body.mode) applyOrientation(response.body.mode);
+  } catch (_) {}
+}
+
 function highlightMode(mode) {
   activeMode = mode;
   document.querySelectorAll('.mode-btn').forEach((button) => {
@@ -425,30 +651,72 @@ function highlightRoute(route) {
   if (status) status.textContent = 'Pantalla solicitada: ' + demoHost + route;
 }
 
-// Valentina's voice also plays here (the chat simulator lives on this page), unless a live studio tab is already
-// playing it with the avatar: then this page stays quiet so the voice is never heard twice.
+// Valentina's voice also plays here (the chat simulator lives on this page), unless the floating app or a stage tab
+// is already playing it: then this page stays quiet so the voice is never heard twice.
 const voice = new VoiceStream();
 const studioPlaying = watchVoicePlayers();
 const voiceStatus = document.getElementById('voice-status');
+// The floating macOS app plays the live voice on its own and is outside this browser's tab presence: ask the server
+// whether it is running so this page never doubles the audio.
+let companionPlaying = false;
+let voiceMuted = false;
+
+function setVoiceMuted(muted) {
+  voiceMuted = Boolean(muted);
+  voice.setMuted(voiceMuted);
+  showVoiceStatus();
+}
+
+async function refreshVoiceMute() {
+  try {
+    const response = await request('/api/voice', { cache: 'no-store' });
+    if (response.ok && response.body && typeof response.body.muted === 'boolean' && response.body.muted !== voiceMuted) {
+      setVoiceMuted(response.body.muted);
+    }
+  } catch (_) {}
+}
+
+async function refreshCompanionPlayer() {
+  try {
+    const response = await request('/api/desktop', { cache: 'no-store' });
+    companionPlaying = Boolean(response.ok && response.body.companion && response.body.companion.running);
+  } catch (_) {
+    companionPlaying = false;
+  }
+}
+
+const voicePlayingElsewhere = () => studioPlaying() || companionPlaying;
 
 function showVoiceStatus() {
   if (!voiceStatus) return;
-  voiceStatus.textContent = studioPlaying()
-    ? 'Voz: suena en el Estudio en vivo.'
-    : voice.running
-      ? 'Voz: suena en esta página.'
-      : 'Voz: haz clic en cualquier parte de esta página para escucharla aquí.';
+  voiceStatus.textContent = voiceMuted
+    ? 'Voz: silenciada por el operador. Usa el botón de voz del escritorio o del menú ✦ para activarla.'
+    : companionPlaying
+      ? 'Voz: suena en la app Valentina (escritorio).'
+      : studioPlaying()
+        ? 'Voz: suena en otra ventana en vivo.'
+        : voice.running
+          ? 'Voz: suena en esta página.'
+          : 'Voz: haz clic en cualquier parte de esta página para escucharla aquí.';
 }
 setInterval(showVoiceStatus, 1500);
+setInterval(refreshCompanionPlayer, 5000);
+setInterval(refreshVoiceMute, 2000);
 showVoiceStatus();
+refreshCompanionPlayer();
+refreshVoiceMute();
 
 function playVoice(packet) {
+  if (packet.kind === 'voice') {
+    setVoiceMuted(Boolean(packet.muted));
+    return;
+  }
   if (packet.kind === 'audio_chunk') {
-    if (!studioPlaying()) voice.pushChunk(packet);
+    if (!voicePlayingElsewhere()) voice.pushChunk(packet);
     return;
   }
   if (packet.cue && packet.streaming && packet.turn_id !== undefined) {
-    if (studioPlaying()) voice.stop();
+    if (voicePlayingElsewhere()) voice.stop();
     else voice.startTurn(packet.turn_id);
   }
 }
@@ -457,6 +725,8 @@ function applyPacket(packet) {
   if (!packet) return;
   playVoice(packet);
   if (packet.kind === 'audio_chunk') return;
+  if (packet.kind === 'voice') return;
+  if (packet.kind === 'orientation') return applyOrientation(packet.mode);
   if (packet.kind === 'agent') return applyTelemetry(packet.agent);
   if (packet.kind === 'route') return highlightRoute(packet.route);
 
@@ -469,7 +739,7 @@ function applyPacket(packet) {
 
   if (packet.mode) highlightMode(packet.mode);
   const expression = packet.active_expression || packet.cue.emotion;
-  if (expression) highlightExpression(expression);
+  if (expression) highlightExpression(expressionLocked && lockedExpression ? lockedExpression : expression);
   if (packet.active_route) highlightRoute(packet.active_route);
   if (packet.stats) {
     document.getElementById('kpi-questions').textContent = packet.stats.questions_answered;
@@ -493,18 +763,36 @@ events.onmessage = (event) => {
 };
 
 // ------------------------------------------------------------------- controls
+async function lockExpression(expression) {
+  const speakPreview = document.getElementById('speak-on-expr-toggle').checked;
+  setExpressionLock(true, expression);
+  await request('/api/expression', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expression, intensity: 0.9, speak_preview: speakPreview }),
+  });
+}
+
 document.querySelectorAll('input[name="vl-expression"]').forEach((input) => {
   input.addEventListener('change', async () => {
     if (!input.checked) return;
-    const expression = input.value;
-    const speakPreview = document.getElementById('speak-on-expr-toggle').checked;
-    highlightExpression(expression);
-    await request('/api/expression', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ expression, intensity: 0.9, speak_preview: speakPreview }),
-    });
+    await lockExpression(input.value);
   });
+});
+
+// Clicking the already-selected card after «Auto» must pin it again; a radio change alone does not fire in that case.
+document.querySelectorAll('.vl-expr').forEach((label) => {
+  label.addEventListener('click', async () => {
+    const input = label.querySelector('input');
+    if (!input || !input.checked) return;
+    if (expressionLocked && lockedExpression === input.value) return;
+    await lockExpression(input.value);
+  });
+});
+
+exprAutoButton?.addEventListener('click', unlockExpression);
+orientationButtons.forEach((button) => {
+  button.addEventListener('click', () => setOrientation(button.dataset.orientation));
 });
 
 async function submitComment(username, text) {
@@ -585,6 +873,15 @@ document.getElementById('cfg-provider').addEventListener('change', async () => {
 });
 setupModelField();
 
+const liveSaveButton = document.getElementById('live-save');
+if (liveSaveButton) liveSaveButton.addEventListener('click', () => void saveLiveSettings());
+if (liveStartButton) liveStartButton.addEventListener('click', () => void bridgeAction('start'));
+if (liveStopButton) liveStopButton.addEventListener('click', () => void bridgeAction('stop'));
+void refreshLiveAdmin();
+setInterval(() => void refreshLiveAdmin(), 5_000);
 highlightExpression('carismatica');
+setExpressionLock(false);
+refreshExpressionLock();
+refreshOrientation();
 activateTab(TAB_HASHES[window.location.hash] || 'operacion');
 loadConfig();

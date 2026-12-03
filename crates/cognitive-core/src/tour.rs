@@ -18,12 +18,20 @@ pub struct TourStop {
 /// The main screens, in the order a business would use them. Every route is in `knowledge/portal_routes.json`.
 pub const SYSTEM_TOUR: &[TourStop] = &[
     TourStop { route: "/dashboard", about: "el panel: ventas del día, comprobantes emitidos y lo pendiente, todo de un vistazo" },
+    TourStop { route: "/list-settings", about: "la configuración del negocio, agrupada en General (bancos, cuentas, monedas, tarjetas), Empresa, SUNAT (atributos, detracciones, unidades), Ingresos/Egresos, Plantillas PDF, Avanzado (tareas, numeración, contabilidad, inventarios) y Visual" },
+    TourStop { route: "/companies/create", about: "la ficha de la empresa con sus pestañas y selectores: razón social y RUC, logo, SUNAT y certificado (.pfx/.p12), credenciales API y el paso del entorno DEMO de pruebas al de PRODUCCIÓN" },
+    TourStop { route: "/series-configurations", about: "la numeración de facturación: las series de factura, boleta, notas, guía, retención y percepción, cada una con su correlativo" },
+    TourStop { route: "/configurations/pdf_templates", about: "las plantillas PDF: el formato A4, ticket de 80 y 58 milímetros y A5 con el que sale cada comprobante" },
+    TourStop { route: "/tasks", about: "las tareas programadas: resúmenes diarios y envíos automáticos a SUNAT que corren solos" },
     TourStop { route: "/documents/create", about: "emitir una factura o boleta electrónica que va a SUNAT" },
     TourStop { route: "/pos", about: "el punto de venta para vender rápido en mostrador, con efectivo, Yape o tarjeta, y su boleta" },
     TourStop { route: "/items", about: "el catálogo de productos y servicios con precios y stock, que se puede cargar desde Excel" },
+    TourStop { route: "/inventory", about: "el inventario: stock por almacén, traslados, ajustes y devoluciones" },
     TourStop { route: "/reports/kardex", about: "el kardex: entradas y salidas de cada producto por almacén" },
     TourStop { route: "/persons/customers", about: "los clientes, con los datos del RUC traídos de SUNAT" },
-    TourStop { route: "/purchases", about: "las compras a proveedores" },
+    TourStop { route: "/purchases", about: "las compras a proveedores y su validación en SUNAT" },
+    TourStop { route: "/users", about: "usuarios y permisos: cuentas ilimitadas en el plan, roles administrador o vendedor y los módulos que ve cada uno" },
+    TourStop { route: "/establishments", about: "locales y series: sucursales, almacenes y la numeración de cada punto de venta" },
     TourStop { route: "/finances/unpaid", about: "las cuentas por cobrar: quién te debe y cuánto" },
     TourStop { route: "/ecommerce/configuration", about: "la tienda virtual para vender también por internet" },
     TourStop { route: "/list-reports", about: "los reportes de ventas, compras y SIRE para el contador" },
@@ -31,7 +39,11 @@ pub const SYSTEM_TOUR: &[TourStop] = &[
 
 /// Progress of the tour after a spoken turn. `tour_next` is the index of the next stop to open (`SYSTEM_TOUR.len()`
 /// means only the closing turn is left); `None` is no tour.
-pub fn after_turn(tour_next: Option<usize>, route: Option<&str>, action: Option<&DemoAction>) -> Option<usize> {
+pub fn after_turn(
+    tour_next: Option<usize>,
+    route: Option<&str>,
+    action: Option<&DemoAction>,
+) -> Option<usize> {
     if matches!(action, Some(DemoAction::StartSystemTour)) {
         return Some(1); // the turn that starts it opens the first stop
     }
@@ -44,7 +56,7 @@ pub fn after_turn(tour_next: Option<usize>, route: Option<&str>, action: Option<
     }
     match route {
         Some(route) if route == SYSTEM_TOUR[next].route => Some(next + 1),
-        Some(_) => None, // another screen: the tour is over
+        Some(_) => None,    // another screen: the tour is over
         None => Some(next), // a reply without a screen change keeps the tour where it was
     }
 }
@@ -75,7 +87,11 @@ mod tests {
 
     #[test]
     fn walks_every_stop_then_closes() {
-        let mut next = after_turn(None, Some(SYSTEM_TOUR[0].route), Some(&DemoAction::StartSystemTour));
+        let mut next = after_turn(
+            None,
+            Some(SYSTEM_TOUR[0].route),
+            Some(&DemoAction::StartSystemTour),
+        );
         assert_eq!(next, Some(1));
         for stop in &SYSTEM_TOUR[1..] {
             next = after_turn(next, Some(stop.route), None);
@@ -83,27 +99,44 @@ mod tests {
         assert_eq!(next, Some(SYSTEM_TOUR.len()));
         assert!(guidance_es(SYSTEM_TOUR.len()).contains("prueba gratuita"));
         assert_eq!(next_route(SYSTEM_TOUR.len()), None);
-        assert_eq!(after_turn(next, None, None), None, "the closing turn ends the tour");
+        assert_eq!(
+            after_turn(next, None, None),
+            None,
+            "the closing turn ends the tour"
+        );
     }
 
     #[test]
     fn a_reply_keeps_the_tour_and_another_screen_ends_it() {
         assert_eq!(after_turn(Some(3), None, None), Some(3));
         assert_eq!(after_turn(Some(3), Some("/treasury"), None), None);
-        let sale = DemoAction::PosSale { query: "cable".into() };
+        let sale = DemoAction::PosSale {
+            query: "cable".into(),
+        };
         assert_eq!(after_turn(Some(3), None, Some(&sale)), None);
     }
 
     #[test]
     fn every_stop_is_a_portal_route_and_named_in_the_guidance() {
         for (index, stop) in SYSTEM_TOUR.iter().enumerate() {
-            assert!(director_protocol::is_route_shape(stop.route), "{}", stop.route);
+            assert!(
+                director_protocol::is_route_shape(stop.route),
+                "{}",
+                stop.route
+            );
             assert!(guidance_es(index).contains(stop.route));
         }
-        let catalog = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../knowledge/portal_routes.json"))
-            .expect("portal catalog");
+        let catalog = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../knowledge/portal_routes.json"
+        ))
+        .expect("portal catalog");
         for stop in SYSTEM_TOUR {
-            assert!(catalog.contains(&format!("\"route\": \"{}\"", stop.route)), "{} not in the portal catalog", stop.route);
+            assert!(
+                catalog.contains(&format!("\"route\": \"{}\"", stop.route)),
+                "{} not in the portal catalog",
+                stop.route
+            );
         }
     }
 }

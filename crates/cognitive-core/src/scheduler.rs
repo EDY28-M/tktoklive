@@ -378,6 +378,9 @@ impl CognitiveScheduler {
             // A sale in progress on screen: the next step follows after a short pause, not after a quiet stretch.
             Some(_) => return cfg.idle_after_reply_min,
             None if perception.tour_next.is_some() => return cfg.idle_after_reply_min,
+            None if perception.session_next => return cfg.idle_after_reply_min,
+            None if perception.company_next.is_some() => return cfg.idle_after_reply_min,
+            None if perception.users_next.is_some() => return cfg.idle_after_reply_min,
             None => {}
         }
         if !perception.pending_comments.is_empty() {
@@ -455,7 +458,10 @@ impl CognitiveScheduler {
             .chain(perception.pending_comments.iter())
             .any(|comment| comment.importance == Importance::Critical);
         // A sale shown step by step is one demonstration, not a string of unanswered interventions.
-        if self.consecutive >= self.cfg.max_consecutive && !audience_engaged && !perception.guided_demo() {
+        if self.consecutive >= self.cfg.max_consecutive
+            && !audience_engaged
+            && !perception.guided_demo()
+        {
             decision.speak = false;
             decision.capability = Capability::Silence;
             decision.intent = "silence".to_string();
@@ -573,7 +579,15 @@ mod tests {
             secs_on_screen: None,
             demo_step: None,
             tour_next: None,
+            session_next: false,
+            company_next: None,
+            users_next: None,
             screen_facts: vec![],
+            recent_routes: Vec::new(),
+            pending_routes: Vec::new(),
+            modules_shown: 0,
+            modules_total: 0,
+            opening_guidance: None,
             current_scene: None,
             secs_since_last_offer: None,
             commercial_cooldown_secs: 240,
@@ -583,6 +597,11 @@ mod tests {
             known_viewers: vec![],
             viewer_count: None,
             likes: None,
+            recent_gift: None,
+            followers: None,
+            follower_names: Vec::new(),
+            viewer_names: Vec::new(),
+            live_activity: Vec::new(),
             ai_provider: "test".into(),
         }
     }
@@ -642,9 +661,15 @@ mod tests {
         assert_eq!(scheduler.tokens_reset_in(now), None);
         scheduler.note_tokens(now, SchedulerConfig::default().token_budget_per_hour);
         let later = now + Duration::from_secs(600);
-        assert_eq!(scheduler.tokens_reset_in(later), Some(Duration::from_secs(3_000)));
+        assert_eq!(
+            scheduler.tokens_reset_in(later),
+            Some(Duration::from_secs(3_000))
+        );
         assert_eq!(scheduler.snapshot(later).token_reset_in_secs, 3_000);
-        assert_eq!(scheduler.tokens_reset_in(now + Duration::from_secs(3_601)), None);
+        assert_eq!(
+            scheduler.tokens_reset_in(now + Duration::from_secs(3_601)),
+            None
+        );
     }
 
     #[test]
@@ -657,7 +682,10 @@ mod tests {
         assert_eq!(delay, SchedulerConfig::default().idle_after_reply_min);
         scheduler.consecutive = SchedulerConfig::default().max_consecutive;
         let mut candidate = decision(Capability::ShowFeature, OfferIntent::None);
-        assert_eq!(scheduler.admit(now, &mut candidate, &selling), Admission::Speak);
+        assert_eq!(
+            scheduler.admit(now, &mut candidate, &selling),
+            Admission::Speak
+        );
         let mut idle = decision(Capability::ShowFeature, OfferIntent::None);
         assert!(matches!(
             scheduler.admit(now, &mut idle, &perception(0, 0, Some(700))),

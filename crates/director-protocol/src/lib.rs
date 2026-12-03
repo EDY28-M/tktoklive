@@ -24,6 +24,25 @@ pub enum DemoModule {
 }
 
 impl DemoModule {
+    /// Every module in canonical order: the screen-rotation policy uses it to cover the whole product.
+    pub const ALL: [Self; 15] = [
+        Self::Dashboard,
+        Self::NewInvoice,
+        Self::DocumentsList,
+        Self::Pos,
+        Self::CashRegister,
+        Self::ProductsMigration,
+        Self::CustomersSunat,
+        Self::InventoryKardex,
+        Self::PurchasesSunat,
+        Self::TreasuryCompliance,
+        Self::SireAccounting,
+        Self::QuotationsRecurring,
+        Self::WaybillsGre,
+        Self::HotelsVertical,
+        Self::EcommerceStore,
+    ];
+
     /// Returns the verified relative tenant path on the isolated demo instance (e.g. `http://net.localhost:8080`).
     pub const fn tenant_path(self) -> &'static str {
         match self {
@@ -107,17 +126,39 @@ pub enum SalesStage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "tool", rename_all = "snake_case")]
 pub enum DemoAction {
-    OpenDemoModule { module: DemoModule },
+    OpenDemoModule {
+        module: DemoModule,
+    },
     /// Any screen of the verified portal route catalog (`knowledge/portal_routes.json`).
-    OpenRoute { route: String },
-    SearchProduct { query: String },
-    LookupRucOrDni { number: String },
+    OpenRoute {
+        route: String,
+    },
+    SearchProduct {
+        query: String,
+    },
+    LookupRucOrDni {
+        number: String,
+    },
     /// Opens a tab of the current page by its visible label.
-    OpenTab { label: String },
+    OpenTab {
+        label: String,
+    },
     /// Clicks a visible button or link by its text (destructive labels are refused by the brain and the executor).
-    ClickText { text: String },
+    ClickText {
+        text: String,
+    },
+    /// Opens a select/dropdown of the current screen by its visible label and reports the options (read-only).
+    OpenSelect {
+        label: String,
+    },
+    /// Clicks one visible option of the open select by its text (destructive options such as «Producción» are refused).
+    ChooseOption {
+        text: String,
+    },
     /// POS: searches a product and adds it to the cart, then opens the charge screen.
-    PosSale { query: String },
+    PosSale {
+        query: String,
+    },
     /// POS: confirms the charge on the payment screen (emits a demo receipt against SUNAT beta).
     PosPay,
     /// Closes the open dialog: the receipt of a finished POS sale through «Nueva venta» (the POS is left ready for the
@@ -125,13 +166,41 @@ pub enum DemoAction {
     CloseDialog,
     /// Receipt dialog of a finished POS sale: types this address in its e-mail field and presses its «Enviar».
     /// The address must be one a viewer wrote in the chat (checked by the agent); WhatsApp is never used live.
-    SendReceiptEmail { email: String },
+    SendReceiptEmail {
+        email: String,
+    },
     /// Agent-only: starts the guided tour of the system's main screens (`cognitive_core::tour`). The agent turns it
     /// into the first stop's route; it is never sent to the portal mirror.
     StartSystemTour,
+    /// Agent-only: starts the live demo of the portal access (logout → login → sign in). The agent turns it into the
+    /// first live step; it is never sent to the portal mirror.
+    StartSessionDemo,
+    /// Agent-only: starts the guided walkthrough of the company configuration (tabs, SOAP selectors, certificate,
+    /// API credentials). The agent turns it into the first tab and paces the steps; it never reaches the mirror.
+    StartCompanyConfig,
+    /// Agent-only: starts the user/role/permission walkthrough (`cognitive_core::users_flow`).
+    StartUsersDemo,
+    /// Live: fills the new-user dialog with a generated demo seller (password hidden) and selects the Seller role.
+    PrepareDemoUser,
+    /// Live: grants the demo seller the minimum permission tree (Ventas levels, POS, Clientes, Dashboard).
+    GrantDemoUserPermissions,
+    /// Live: saves the prepared demo user and closes the dialog.
+    SaveDemoUser,
+    /// Live: signs in with the demo seller created in this session (credentials stay inside the mirror).
+    LoginDemoSeller,
+    /// Closes the demo tenant's session and leaves the portal login on screen. Only runs when the demo credentials are
+    /// configured; it never reads or logs the password.
+    LogoutDemo,
+    /// Signs back in with the configured demo credentials, returning to the panel. The e-mail/password are typed in the
+    /// portal form by the mirror, never spoken.
+    LoginDemo,
     /// Scrolls the current page.
-    Scroll { down: bool },
-    HighlightSelector { selector_key: String },
+    Scroll {
+        down: bool,
+    },
+    HighlightSelector {
+        selector_key: String,
+    },
     ResetDemo,
 }
 
@@ -140,7 +209,10 @@ pub const MAX_ACTION_TEXT: usize = 64;
 
 /// Normalizes a plain e-mail address (`local@domain.tld`, ASCII, at most 100 characters), or `None`.
 pub fn normalize_email(value: &str) -> Option<String> {
-    let value = value.trim().trim_end_matches(['.', ',', ';', ')']).to_ascii_lowercase();
+    let value = value
+        .trim()
+        .trim_end_matches(['.', ',', ';', ')'])
+        .to_ascii_lowercase();
     if value.len() > 100 {
         return None;
     }
@@ -149,7 +221,9 @@ pub fn normalize_email(value: &str) -> Option<String> {
         && local.len() <= 64
         && !local.starts_with('.')
         && !local.ends_with('.')
-        && local.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'));
+        && local
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'));
     let labels: Vec<&str> = domain.split('.').collect();
     let domain_ok = labels.len() >= 2
         && labels.iter().all(|label| {
@@ -158,7 +232,9 @@ pub fn normalize_email(value: &str) -> Option<String> {
                 && !label.ends_with('-')
                 && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
         })
-        && labels.last().is_some_and(|tld| tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()));
+        && labels
+            .last()
+            .is_some_and(|tld| tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()));
     (local_ok && domain_ok).then_some(value)
 }
 
@@ -232,6 +308,8 @@ impl DirectorCue {
                 | DemoAction::PosSale { query }
                 | DemoAction::OpenTab { label: query }
                 | DemoAction::ClickText { text: query }
+                | DemoAction::OpenSelect { label: query }
+                | DemoAction::ChooseOption { text: query }
                     if query.chars().count() > MAX_ACTION_TEXT =>
                 {
                     return Err(ValidationError::QueryTooLong);
@@ -248,11 +326,35 @@ impl DirectorCue {
 
 #[cfg(test)]
 mod tests {
+    use super::DemoModule;
+
+    #[test]
+    fn every_module_has_a_unique_verified_path() {
+        let mut paths: Vec<&str> = DemoModule::ALL
+            .iter()
+            .map(|module| module.tenant_path())
+            .collect();
+        let total = paths.len();
+        assert_eq!(
+            total, 15,
+            "the canonical module list must cover the whole product"
+        );
+        paths.sort_unstable();
+        paths.dedup();
+        assert_eq!(paths.len(), total, "two modules share a tenant path");
+    }
+
     #[test]
     fn finds_only_well_formed_email_addresses() {
         use super::{find_email, normalize_email};
-        assert_eq!(find_email("mi correo es Rosa.Q@Gmail.com, gracias"), Some("rosa.q@gmail.com".into()));
-        assert_eq!(find_email("escríbeme a (luis_88@empresa.com.pe)."), Some("luis_88@empresa.com.pe".into()));
+        assert_eq!(
+            find_email("mi correo es Rosa.Q@Gmail.com, gracias"),
+            Some("rosa.q@gmail.com".into())
+        );
+        assert_eq!(
+            find_email("escríbeme a (luis_88@empresa.com.pe)."),
+            Some("luis_88@empresa.com.pe".into())
+        );
         assert_eq!(find_email("@valentina hola"), None);
         assert_eq!(normalize_email("a@b"), None);
         assert_eq!(normalize_email("x@-bad.com"), None);

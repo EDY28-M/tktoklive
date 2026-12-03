@@ -254,6 +254,9 @@ pub struct QueuedQuestion {
     /// Unix seconds at which the comment entered the queue (freshness only, not content).
     #[serde(default)]
     pub received_unix: u64,
+    /// Times a turn picked this question without answering it and put it back (see `requeue_front`).
+    #[serde(default)]
+    pub requeued: u8,
 }
 
 impl QueuedQuestion {
@@ -266,6 +269,9 @@ impl QueuedQuestion {
 }
 
 /// Moderated, deduplicating event queue for chat comments.
+/// How many times a picked but unanswered question may go back to the queue.
+const MAX_REQUEUES: u8 = 1;
+
 pub struct LiveEventQueue {
     queue: VecDeque<QueuedQuestion>,
     max_capacity: usize,
@@ -330,7 +336,24 @@ impl LiveEventQueue {
             raw_question: comment.text,
             intent,
             received_unix: comment.timestamp_ms / 1000,
+            requeued: 0,
         });
+        true
+    }
+
+    /// Puts back, first in line, a question a turn picked but did not answer. Once only: a question the model keeps
+    /// skipping (off-topic, or one it chose to ignore) must not block the queue. Returns whether it was queued.
+    pub fn requeue_front(&mut self, mut item: QueuedQuestion) -> bool {
+        let viewer = item.primary_viewer.trim().to_lowercase();
+        let waiting = self
+            .queue
+            .iter()
+            .any(|question| question.primary_viewer.trim().to_lowercase() == viewer);
+        if item.requeued >= MAX_REQUEUES || waiting {
+            return false;
+        }
+        item.requeued += 1;
+        self.queue.push_front(item);
         true
     }
 
@@ -651,6 +674,25 @@ mod tests {
     }
 
     #[test]
+    fn a_picked_but_unanswered_question_goes_back_first_once() {
+        let mut queue = LiveEventQueue::new(20);
+        for (index, user) in ["Luis", "Rosa"].iter().enumerate() {
+            assert!(queue.push_comment(LiveComment {
+                id: format!("c{index}"),
+                username: (*user).to_string(),
+                text: format!("pregunta distinta número {index} sobre mi negocio"),
+                timestamp_ms: 1_000,
+            }));
+        }
+        let luis = queue.pop_next().unwrap();
+        assert!(queue.requeue_front(luis));
+        assert_eq!(queue.snapshot()[0].primary_viewer, "Luis");
+        let again = queue.pop_next().unwrap();
+        assert!(!queue.requeue_front(again)); // skipped twice: let the queue move on
+        assert_eq!(queue.len(), 1);
+    }
+
+    #[test]
     fn contingency_answers_never_invent_and_validate() {
         for intent in [
             CommentIntent::PricingAndPlans,
@@ -672,6 +714,7 @@ mod tests {
                 raw_question: "¿cómo funciona?".into(),
                 intent,
                 received_unix: 0,
+                requeued: 0,
             };
             let cue = ConsultativeResponder::new().respond_to_question(&item);
             assert!(cue.validate().is_ok(), "{intent:?}");

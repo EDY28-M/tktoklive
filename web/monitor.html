@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="es" class="sidebar-light dashboard-system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Valentina AI — Monitoreo</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/vendor/sunat/css/bootstrap.css">
+  <link rel="stylesheet" href="/vendor/sunat/css/system-theme.css">
+  <link rel="stylesheet" href="/css/valentina-admin.css">
+</head>
+<body class="pr-0">
+  <section class="body">
+  <header class="header system-header">
+    <button type="button" class="system-mobile-menu" data-system-menu aria-label="Abrir menú" aria-controls="sidebar-left" aria-expanded="false"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#panel-left-open"></use></svg></button>
+    <span class="system-badge vl-live-badge"><span class="vl-live-dot" aria-hidden="true"></span> OBSERVABILIDAD</span>
+    <span class="system-badge system-mono">comentarios · turnos · acciones · errores</span>
+    <span class="system-date-chip" data-system-date></span>
+    <div class="system-account">
+      <span class="system-user-avatar" aria-hidden="true">OP</span>
+      <span class="system-account-name">Operador<small>Monitoreo local</small></span>
+    </div>
+  </header>
+    <div class="inner-wrapper">
+    <aside id="sidebar-left" class="sidebar-left system-sidebar" aria-label="Menú principal">
+      <div class="system-mobile-sidebar-actions">
+        <button type="button" class="system-mobile-close" data-system-close aria-label="Cerrar menú">Cerrar menú <svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#x"></use></svg></button>
+      </div>
+      <a href="/" class="system-brand">
+        <svg class="system-brand-mark" viewBox="0 0 36 36" aria-hidden="true">
+          <rect x="3" y="7" width="20" height="26" rx="5" fill="#2F4FE0"></rect>
+          <rect x="13" y="3" width="20" height="26" rx="5" fill="#DA3448"></rect>
+          <path d="M11 13l7 12 7-12" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
+        </svg>
+        <span class="system-brand-copy"><span>Valentina<strong>AI</strong></span><small>Panel de control</small></span>
+      </a>
+      <nav class="system-navigation" aria-label="Panel">
+        <span class="system-nav-group"><span>General</span></span>
+      <a href="/" class="system-nav-link" data-nav-segment="desk"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#layout-dashboard"></use></svg><span class="system-nav-label">Escritorio</span></a>
+      <a href="/config" class="system-nav-link" data-nav-segment="config"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#settings"></use></svg><span class="system-nav-label">Configuración</span></a>
+      <a href="/monitor" class="system-nav-link" data-nav-segment="monitor" aria-current="page"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#chart-column"></use></svg><span class="system-nav-label">Monitoreo</span></a>
+        <span class="system-nav-group"><span>Agente</span></span>
+      <a href="/config#agent" class="system-nav-link" data-nav-segment="agent"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#flask-conical"></use></svg><span class="system-nav-label">Inteligencia</span></a>
+      <a href="/config#brain" class="system-nav-link" data-nav-segment="brain"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#chart-column"></use></svg><span class="system-nav-label">Cerebro</span></a>
+      <a href="/config#voice" class="system-nav-link" data-nav-segment="voice"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#play"></use></svg><span class="system-nav-label">Voz</span></a>
+        <span class="system-nav-group"><span>Sistema</span></span>
+      <a href="/stage" class="system-nav-link" data-nav-segment="stage" target="_blank" rel="noopener"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#play"></use></svg><span class="system-nav-label">Avatar en navegador</span></a>
+      <a href="/api/memory" class="system-nav-link" data-nav-segment="memory" target="_blank" rel="noopener"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#database"></use></svg><span class="system-nav-label">Memoria del agente</span></a>
+      </nav>
+      <div class="system-sidebar-footer">
+        <span class="vl-sidebar-provider" title="Proveedor de IA activo">
+          <span class="vl-provider-dot is-ok" aria-hidden="true"></span>
+          <span class="vl-provider-copy"><strong>Observabilidad</strong><small>SQLite local</small></span>
+        </span>
+        <div class="system-user">
+          <a href="/config" class="system-user-link">
+            <span class="system-user-avatar" aria-hidden="true">OP</span>
+            <span class="system-nav-label"><strong>Operador</strong><small>Sesión local</small></span>
+          </a>
+        </div>
+        <button type="button" class="system-collapse" data-system-collapse aria-label="Contraer menú" aria-expanded="true">
+          <svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#panel-left-close"></use></svg><span>Contraer menú</span>
+        </button>
+      </div>
+    </aside>
+    <button type="button" class="system-menu-overlay" data-system-menu aria-label="Cerrar menú desde el fondo" tabindex="-1"></button>
+      <section role="main" class="content-body" id="main-wrapper">
+        <div class="system-dashboard vl-dashboard">
+          <div class="system-page-heading">
+            <div>
+              <h1>Monitoreo</h1>
+              <p>Lo que pregunta el público, lo que responde Valentina, las acciones en el portal y los errores del sistema.</p>
+            </div>
+            <div class="system-page-actions">
+              <button class="system-button system-button-primary" id="monitor-refresh" type="button">
+                <svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#refresh-cw"></use></svg> Actualizar
+              </button>
+              <a class="system-button" id="monitor-export" href="/api/conversations/export" download="valentina-conversaciones.jsonl">
+                <svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#download"></use></svg> Exportar JSONL
+              </a>
+            </div>
+          </div>
+
+          <div class="vl-monitor-stats" id="monitor-stats">
+            <div class="system-panel vl-monitor-kpi"><span>Comentarios</span><strong id="kpi-comments">—</strong><small id="kpi-comments-sub">—</small></div>
+            <div class="system-panel vl-monitor-kpi"><span>Turnos</span><strong id="kpi-turns">—</strong><small id="kpi-turns-sub">—</small></div>
+            <div class="system-panel vl-monitor-kpi"><span>Acciones fallidas</span><strong id="kpi-actions">—</strong><small id="kpi-actions-sub">—</small></div>
+            <div class="system-panel vl-monitor-kpi"><span>Errores</span><strong id="kpi-errors">—</strong><small id="kpi-errors-sub">—</small></div>
+            <div class="system-panel vl-monitor-kpi"><span>Latencia media</span><strong id="kpi-latency">—</strong><small>por turno</small></div>
+            <div class="system-panel vl-monitor-kpi"><span>Tokens</span><strong id="kpi-tokens">—</strong><small id="kpi-tokens-sub">entrada / salida</small></div>
+          </div>
+
+          <div class="system-panel vl-flush vl-monitor-panel">
+            <div class="vl-monitor-toolbar">
+              <div class="vl-monitor-tabs" role="tablist" aria-label="Filtro de eventos">
+                <button type="button" class="vl-monitor-tab is-active" data-kind="">Todo</button>
+                <button type="button" class="vl-monitor-tab" data-kind="conversation">Conversación</button>
+                <button type="button" class="vl-monitor-tab" data-kind="actions">Acciones</button>
+                <button type="button" class="vl-monitor-tab" data-kind="errors">Errores</button>
+              </div>
+              <div class="vl-monitor-filters">
+                <input type="search" id="monitor-search" placeholder="Buscar usuario, comentario, acción o error…" aria-label="Buscar en el historial">
+                <select id="monitor-limit" aria-label="Cantidad de eventos">
+                  <option value="100">100</option>
+                  <option value="200" selected>200</option>
+                  <option value="500">500</option>
+                </select>
+              </div>
+            </div>
+            <div class="vl-monitor-table-wrap">
+              <table class="vl-monitor-table">
+                <thead><tr><th>Hora</th><th>Tipo</th><th>Público</th><th>Valentina / sistema</th><th>Acción</th><th>Estado</th></tr></thead>
+                <tbody id="monitor-rows"></tbody>
+              </table>
+              <div class="vl-monitor-empty" id="monitor-empty" hidden>No hay eventos todavía. Cuando el público escriba o Valentina decida, aparecerán aquí.</div>
+            </div>
+            <div class="vl-monitor-footer">
+              <span id="monitor-source">Conectando con el diario local…</span>
+              <span id="monitor-status" role="status"></span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </section>
+  <script src="/js/valentina-shell.js"></script>
+  <script type="module" src="/js/monitor-page.js"></script>
+</body>
+</html>

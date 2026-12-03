@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Valentina AI — Centro de control</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/vendor/sunat/css/bootstrap.css">
   <link rel="stylesheet" href="/vendor/sunat/css/system-theme.css">
   <link rel="stylesheet" href="/css/valentina-admin.css">
@@ -39,8 +40,9 @@
       </a>
       <nav class="system-navigation" aria-label="Panel">
         <span class="system-nav-group"><span>General</span></span>
-      <a href="/" class="system-nav-link" data-nav-segment="live"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#layout-dashboard"></use></svg><span class="system-nav-label">En vivo</span></a>
+      <a href="/" class="system-nav-link" data-nav-segment="desk"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#layout-dashboard"></use></svg><span class="system-nav-label">Escritorio</span></a>
       <a href="/config" class="system-nav-link" data-nav-segment="config" aria-current="page"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#settings"></use></svg><span class="system-nav-label">Configuración</span></a>
+      <a href="/monitor" class="system-nav-link" data-nav-segment="monitor"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#chart-column"></use></svg><span class="system-nav-label">Monitoreo</span></a>
         <span class="system-nav-group"><span>Agente</span></span>
       <a href="/config#agent" class="system-nav-link" data-nav-segment="agent"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#flask-conical"></use></svg><span class="system-nav-label">Inteligencia</span></a>
       <a href="/config#brain" class="system-nav-link" data-nav-segment="brain"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#chart-column"></use></svg><span class="system-nav-label">Cerebro</span></a>
@@ -127,11 +129,15 @@
                     <div class="vl-panel-title-row">
                       <span class="vl-panel-icon"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#eye"></use></svg></span>
                       <h2 class="system-panel-title">Expresiones</h2>
+                      <span class="system-badge is-muted" id="expr-lock-state">Automático</span>
                     </div>
-                    <label class="vl-switch">
-                      <input type="checkbox" id="speak-on-expr-toggle">
-                      Hablar
-                    </label>
+                    <div class="vl-expr-actions">
+                      <button class="system-button vl-expr-auto" id="expr-auto" type="button" title="Volver a las expresiones que elige la inteligencia">Auto</button>
+                      <label class="vl-switch">
+                        <input type="checkbox" id="speak-on-expr-toggle" checked>
+                        Hablar
+                      </label>
+                    </div>
                   </div>
                   <div class="vl-panel-body">
                     <div class="system-option-grid vl-expr-grid">
@@ -159,6 +165,14 @@
                     <input type="radio" name="vl-expression" value="preocupada">
                     <span><span class="vl-expr-title">Preocupada</span><span class="vl-expr-sub">Empática</span></span>
                   </label>
+                    </div>
+                  </div>
+                  <div class="vl-expr-angle">
+                    <span class="vl-expr-angle-label">Ángulo del avatar</span>
+                    <div class="vl-segment" role="group" aria-label="Ángulo del avatar">
+                      <button type="button" data-orientation="three_quarter" class="is-active">3/4</button>
+                      <button type="button" data-orientation="front">Frente</button>
+                      <button type="button" data-orientation="auto">Auto</button>
                     </div>
                   </div>
                 </div>
@@ -196,6 +210,50 @@
                   </div>
                 </details>
 
+              </div>
+            </div>
+
+            <div class="system-panel vl-flush" id="live-admin">
+              <div class="vl-panel-head">
+                <div class="vl-panel-title-row">
+                  <span class="vl-panel-icon"><svg class="sys-icon" aria-hidden="true" focusable="false"><use href="/vendor/sunat/images/system-icons.svg#users"></use></svg></span>
+                  <h2 class="system-panel-title">En vivo: TikTok y Twitch</h2>
+                </div>
+                <span class="system-badge is-muted" id="live-bridge-badge">detenido</span>
+              </div>
+              <div class="vl-panel-body">
+                <p>El puente local conecta el chat real de tus plataformas con el agente. Los comentarios pasan la misma moderación que el simulador y las métricas (espectadores, likes, seguidores, regalos) llegan a su cabeza.</p>
+                <div class="vl-settings-grid">
+                  <div class="system-field">
+                    <label for="live-tiktok-user">Usuario de TikTok</label>
+                    <input id="live-tiktok-user" type="text" placeholder="tu_usuario (sin @, separa varios con coma)" autocomplete="off">
+                  </div>
+                  <div class="system-field">
+                    <label for="live-twitch-channel">Canal de Twitch</label>
+                    <input id="live-twitch-channel" type="text" placeholder="tu_canal (sin #, separa varios con coma)" autocomplete="off">
+                  </div>
+                </div>
+                <label class="vl-switch">
+                  <input type="checkbox" id="live-auto-start" checked>
+                  Arrancar el puente al iniciar Valentina
+                </label>
+                <div class="vl-desk-actions">
+                  <button class="system-button system-button-primary" id="live-save" type="button">Guardar nombres</button>
+                  <button class="system-button" id="live-start" type="button">Iniciar puente</button>
+                  <button class="system-button" id="live-stop" type="button">Detener</button>
+                </div>
+                <dl class="system-facts vl-facts vl-facts-compact">
+                  <div><dt>Estado</dt><dd id="live-bridge-state">—</dd></div>
+                  <div><dt>Plataformas</dt><dd id="live-admin-platforms">—</dd></div>
+                  <div><dt>Espectadores</dt><dd id="live-admin-viewers">—</dd></div>
+                  <div><dt>Likes</dt><dd id="live-admin-likes">—</dd></div>
+                  <div><dt>Nuevos seguidores</dt><dd id="live-admin-followers">—</dd></div>
+                  <div><dt>Espectadores nuevos</dt><dd id="live-admin-viewer-names">—</dd></div>
+                  <div><dt>Último regalo</dt><dd id="live-admin-gift">—</dd></div>
+                  <div><dt>Actividad</dt><dd id="live-admin-activity">—</dd></div>
+                </dl>
+                <p class="system-field-hint" id="live-admin-hint">Dependencias del puente instaladas. Escribe tu usuario y guarda; luego inicia el puente.</p>
+                <p class="vl-status" id="live-admin-status" role="status"></p>
               </div>
             </div>
           </section>

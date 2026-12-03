@@ -398,7 +398,9 @@ impl Decision {
         // the screen on its own, or the demo jumps to pages nobody chose.
         cue.actions.clear();
         if let Some(route) = &self.route {
-            cue.actions.push(DemoAction::OpenRoute { route: route.clone() });
+            cue.actions.push(DemoAction::OpenRoute {
+                route: route.clone(),
+            });
         } else if let Some(module) = self.module {
             cue.actions.push(DemoAction::OpenDemoModule { module });
         }
@@ -502,8 +504,22 @@ pub fn parse_module(code: &str) -> Option<DemoModule> {
 /// Button/link labels the live demo never clicks, whatever the chat or the model asks: they delete, disable,
 /// log out or move the portal out of SUNAT demo mode.
 const DESTRUCTIVE_LABELS: &[&str] = &[
-    "eliminar", "borrar", "anular", "inhabilitar", "deshabilitar", "desactivar", "dar de baja", "cerrar sesion",
-    "cerrar sesión", "salir", "logout", "restablecer", "resetear", "vaciar", "produccion", "producción",
+    "eliminar",
+    "borrar",
+    "anular",
+    "inhabilitar",
+    "deshabilitar",
+    "desactivar",
+    "dar de baja",
+    "cerrar sesion",
+    "cerrar sesión",
+    "salir",
+    "logout",
+    "restablecer",
+    "resetear",
+    "vaciar",
+    "produccion",
+    "producción",
 ];
 
 pub fn is_destructive_label(text: &str) -> bool {
@@ -527,7 +543,9 @@ pub fn parse_action(value: &str) -> Result<DemoAction, String> {
         }
     };
     match kind.trim().to_lowercase().as_str() {
-        "buscar" | "search" => needs_text(DemoAction::SearchProduct { query: text.clone() }),
+        "buscar" | "search" => needs_text(DemoAction::SearchProduct {
+            query: text.clone(),
+        }),
         "ruc" => {
             let digits: String = arg.chars().filter(|c| c.is_ascii_digit()).collect();
             if digits.len() == 11 && (digits.starts_with("10") || digits.starts_with("20")) {
@@ -538,7 +556,9 @@ pub fn parse_action(value: &str) -> Result<DemoAction, String> {
         }
         // A DNI shows a private person's full name on a public stream: never looked up live.
         "dni" => Err("consulta de DNI no permitida en vivo".to_string()),
-        "tab" | "pestana" | "pestaña" => needs_text(DemoAction::OpenTab { label: text.clone() }),
+        "tab" | "pestana" | "pestaña" => needs_text(DemoAction::OpenTab {
+            label: text.clone(),
+        }),
         "clic" | "click" => {
             if is_destructive_label(&text) {
                 Err(format!("clic bloqueado (destructivo): {text}"))
@@ -546,10 +566,34 @@ pub fn parse_action(value: &str) -> Result<DemoAction, String> {
                 needs_text(DemoAction::ClickText { text: text.clone() })
             }
         }
-        "venta" | "vender" => Ok(DemoAction::PosSale { query: text.clone() }),
+        "selector" | "select" | "desplegar" | "abrir_selector" => {
+            needs_text(DemoAction::OpenSelect {
+                label: text.clone(),
+            })
+        }
+        "opcion" | "opción" | "elegir" | "option" => {
+            if is_destructive_label(&text) {
+                Err(format!("opción bloqueada (destructiva): {text}"))
+            } else {
+                needs_text(DemoAction::ChooseOption { text: text.clone() })
+            }
+        }
+        "venta" | "vender" => Ok(DemoAction::PosSale {
+            query: text.clone(),
+        }),
         "pagar" | "cobrar" => Ok(DemoAction::PosPay),
         "cerrar" | "nueva_venta" | "nuevaventa" => Ok(DemoAction::CloseDialog),
         "recorrido" | "tour" | "modulos" | "módulos" => Ok(DemoAction::StartSystemTour),
+        "sesion" | "sesión" | "acceso" => Ok(DemoAction::StartSessionDemo),
+        "empresa" | "configuracion_empresa" | "configurar_empresa" | "compania" | "compañia" => {
+            Ok(DemoAction::StartCompanyConfig)
+        }
+        "usuarios" | "usuario" | "permisos" | "roles" | "vendedor" | "usuarios_locales" => {
+            Ok(DemoAction::StartUsersDemo)
+        }
+        "entrar" | "ingresar" | "iniciar_sesion" | "iniciar_sesión" | "login" => {
+            Ok(DemoAction::LoginDemo)
+        }
         // The address is checked on the raw argument (the text filter above drops '@'); the agent also requires it to
         // come from a viewer's own comment.
         "correo" | "email" | "enviar_correo" => director_protocol::normalize_email(arg)
@@ -568,12 +612,23 @@ pub fn action_label_es(action: &DemoAction) -> String {
         DemoAction::LookupRucOrDni { number } => format!("consulta SUNAT {number}"),
         DemoAction::OpenTab { label } => format!("pestaña «{label}»"),
         DemoAction::ClickText { text } => format!("clic «{text}»"),
+        DemoAction::OpenSelect { label } => format!("abrir selector «{label}»"),
+        DemoAction::ChooseOption { text } => format!("elegir «{text}»"),
         DemoAction::PosSale { query } if query.is_empty() => "venta POS".to_string(),
         DemoAction::PosSale { query } => format!("venta POS «{query}»"),
         DemoAction::PosPay => "cobrar venta".to_string(),
         DemoAction::CloseDialog => "cerrar ventana".to_string(),
         DemoAction::SendReceiptEmail { .. } => "enviar comprobante por correo".to_string(),
         DemoAction::StartSystemTour => "recorrido del sistema".to_string(),
+        DemoAction::StartSessionDemo => "demostración de acceso".to_string(),
+        DemoAction::StartCompanyConfig => "configuración de la empresa".to_string(),
+        DemoAction::StartUsersDemo => "usuarios y permisos".to_string(),
+        DemoAction::PrepareDemoUser => "preparar usuario vendedor".to_string(),
+        DemoAction::GrantDemoUserPermissions => "asignar permisos del vendedor".to_string(),
+        DemoAction::SaveDemoUser => "guardar usuario vendedor".to_string(),
+        DemoAction::LoginDemoSeller => "entrar como vendedor demo".to_string(),
+        DemoAction::LogoutDemo => "cerrar la sesión demo y mostrar el login".to_string(),
+        DemoAction::LoginDemo => "iniciar sesión en la demo".to_string(),
         DemoAction::Scroll { down: true } => "bajar".to_string(),
         DemoAction::Scroll { down: false } => "subir".to_string(),
         DemoAction::OpenRoute { route } => route.clone(),
@@ -1176,9 +1231,15 @@ mod tests {
     #[test]
     fn parses_any_portal_screen_and_one_live_action() {
         let header =
-            parse_header_line("#V1 i=feature pg=/reports/kardex/ act=buscar:cable_hdmi to=Rosa").unwrap();
+            parse_header_line("#V1 i=feature pg=/reports/kardex/ act=buscar:cable_hdmi to=Rosa")
+                .unwrap();
         assert_eq!(header.route.as_deref(), Some("/reports/kardex"));
-        assert_eq!(header.action, Some(DemoAction::SearchProduct { query: "cable hdmi".into() }));
+        assert_eq!(
+            header.action,
+            Some(DemoAction::SearchProduct {
+                query: "cable hdmi".into()
+            })
+        );
         let mut cue = DirectorCue {
             viewer: None,
             intent: String::new(),
@@ -1191,18 +1252,29 @@ mod tests {
             actions: vec![],
             sales_stage: SalesStage::Discovery,
         };
-        header.into_decision(DecisionSource::Model).apply_to_cue(&mut cue);
+        header
+            .into_decision(DecisionSource::Model)
+            .apply_to_cue(&mut cue);
         assert_eq!(
             cue.actions,
             vec![
-                DemoAction::OpenRoute { route: "/reports/kardex".into() },
-                DemoAction::SearchProduct { query: "cable hdmi".into() },
+                DemoAction::OpenRoute {
+                    route: "/reports/kardex".into()
+                },
+                DemoAction::SearchProduct {
+                    query: "cable hdmi".into()
+                },
             ]
         );
         assert_eq!(cue.scene, BroadcastScene::SoftwareDemo);
         assert!(cue.validate().is_ok());
 
-        for bad in ["pg=https://evil.example", "pg=//evil", "pg=/a/../users", "pg=/Pos?x=1"] {
+        for bad in [
+            "pg=https://evil.example",
+            "pg=//evil",
+            "pg=/a/../users",
+            "pg=/Pos?x=1",
+        ] {
             let header = parse_header_line(&format!("#V1 i=feature {bad}")).unwrap();
             assert!(header.route.is_none(), "{bad}");
             assert!(!header.warnings.is_empty(), "{bad}");
@@ -1226,36 +1298,83 @@ mod tests {
         assert_eq!(spoken.trim(), "Sí, Luis. En clientes lo consultas directo.");
         let header = parser.header().unwrap();
         assert_eq!(header.route.as_deref(), Some("/persons/customers"));
-        assert_eq!(header.action, Some(DemoAction::LookupRucOrDni { number: "20131312955".into() }));
+        assert_eq!(
+            header.action,
+            Some(DemoAction::LookupRucOrDni {
+                number: "20131312955".into()
+            })
+        );
     }
 
     #[test]
     fn live_actions_refuse_private_and_destructive_requests() {
         assert_eq!(
             parse_action("ruc:20123456789"),
-            Ok(DemoAction::LookupRucOrDni { number: "20123456789".into() })
+            Ok(DemoAction::LookupRucOrDni {
+                number: "20123456789".into()
+            })
         );
         assert!(parse_action("ruc:123").is_err());
         assert!(parse_action("dni:12345678").is_err());
-        for label in ["Eliminar", "anular_comprobante", "Cerrar_sesión", "Pasar_a_producción", "Inhabilitar"] {
+        for label in [
+            "Eliminar",
+            "anular_comprobante",
+            "Cerrar_sesión",
+            "Pasar_a_producción",
+            "Inhabilitar",
+        ] {
             assert!(parse_action(&format!("clic:{label}")).is_err(), "{label}");
         }
-        assert_eq!(parse_action("clic:Nuevo"), Ok(DemoAction::ClickText { text: "Nuevo".into() }));
-        assert_eq!(parse_action("tab:Pagos_con_tarjeta"), Ok(DemoAction::OpenTab { label: "Pagos con tarjeta".into() }));
-        assert_eq!(parse_action("venta:adaptador"), Ok(DemoAction::PosSale { query: "adaptador".into() }));
+        assert_eq!(
+            parse_action("clic:Nuevo"),
+            Ok(DemoAction::ClickText {
+                text: "Nuevo".into()
+            })
+        );
+        assert_eq!(
+            parse_action("tab:Pagos_con_tarjeta"),
+            Ok(DemoAction::OpenTab {
+                label: "Pagos con tarjeta".into()
+            })
+        );
+        assert_eq!(
+            parse_action("selector:SOAP_Tipo"),
+            Ok(DemoAction::OpenSelect {
+                label: "SOAP Tipo".into()
+            })
+        );
+        assert_eq!(
+            parse_action("opcion:Ose"),
+            Ok(DemoAction::ChooseOption { text: "Ose".into() })
+        );
+        assert!(parse_action("opcion:Producción").is_err());
+        assert!(parse_action("opcion:Pasar_a_produccion").is_err());
+        assert!(parse_action("selector:").is_err());
+        assert_eq!(parse_action("empresa"), Ok(DemoAction::StartCompanyConfig));
+        assert_eq!(parse_action("usuarios"), Ok(DemoAction::StartUsersDemo));
+        assert_eq!(
+            parse_action("venta:adaptador"),
+            Ok(DemoAction::PosSale {
+                query: "adaptador".into()
+            })
+        );
         assert_eq!(parse_action("pagar"), Ok(DemoAction::PosPay));
         assert_eq!(parse_action("cerrar"), Ok(DemoAction::CloseDialog));
         assert_eq!(parse_action("nueva_venta"), Ok(DemoAction::CloseDialog));
         assert_eq!(parse_action("recorrido"), Ok(DemoAction::StartSystemTour));
         assert_eq!(
             parse_action("correo:Rosa.Q@Gmail.com"),
-            Ok(DemoAction::SendReceiptEmail { email: "rosa.q@gmail.com".into() })
+            Ok(DemoAction::SendReceiptEmail {
+                email: "rosa.q@gmail.com".into()
+            })
         );
         assert!(parse_action("correo:rosa").is_err());
         assert!(parse_action("correo:a@b").is_err());
         assert_eq!(
             parse_action("venta:adaptador,cable_hdmi"),
-            Ok(DemoAction::PosSale { query: "adaptador,cable hdmi".into() })
+            Ok(DemoAction::PosSale {
+                query: "adaptador,cable hdmi".into()
+            })
         );
         assert!(parse_action("buscar:").is_err());
         assert!(parse_action("shell:rm").is_err());

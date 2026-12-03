@@ -1,28 +1,71 @@
 /**
- * Live portal mirror for the studio.
+ * Real Chrome demo driver.
  *
- * The billing portal sends `X-Frame-Options: SAMEORIGIN`, so the studio cannot embed it in an iframe. This service
- * drives one Chromium page on the demo portal (`DEMO_APP_BASE_URL`), follows the orchestrator's route changes
- * (`/api/events`) and streams the page as MJPEG from Chromium's screencast, which an `<img>` shows on any origin.
+ * The billing portal sends `X-Frame-Options: SAMEORIGIN`, so it cannot be embedded in another page. This service
+ * launches **Google Chrome as a real window** (app mode, dedicated profile) on the demo portal, logs in, follows the
+ * orchestrator's route changes and runs the live actions of each turn, so the audience sees a pure Chrome window
+ * — never a character or a scaled screenshot inside it.
  *
- * It also runs the live demo actions of each turn (`cue.actions`: search, RUC lookup, tabs, POS sale; see
- * `actions.ts`) once the turn's screen is open, so what Valentina says happens on screen while she says it.
+ * The 3D presenter lives in a separate macOS app (`companion/`), not here. A low-rate CDP screencast is available
+ * only while an operator preview actually asks for it (`/mirror.mjpeg`), so the normal live setup runs one renderer.
  *
  * Safety: the page only ever goes to the routes of the verified catalog (`knowledge/portal_routes.json`, crawled from
  * the portal's own menu); any navigation that leaves the portal's origin is sent back, and popups are closed.
  * Credentials (optional) come from `.env` and are never logged.
  *
- *   npm --prefix demo-agent-ts run mirror          headless; logs in with DEMO_ACCOUNT_USER / DEMO_ACCOUNT_PASS if set
- *   npm --prefix demo-agent-ts run mirror:login    visible window to log in by hand once (the profile keeps the session)
+ *   npm --prefix demo-agent-ts run mirror          real Chrome window; logs in with DEMO_ACCOUNT_USER / DEMO_ACCOUNT_PASS
+ *   npm --prefix demo-agent-ts run mirror:login    headed window to log in by hand once (the profile keeps the session)
  *
- * Endpoints (127.0.0.1:DEMO_MIRROR_PORT, default 7879): /mirror.mjpeg, /frame.jpg, /status
+ * Endpoints (127.0.0.1:DEMO_MIRROR_PORT, default 7879): /status, /focus, /mirror.mjpeg (optional preview), /frame.jpg
  */
 import http from 'node:http';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { VERIFIED_DOM_SELECTORS, VERIFIED_TENANT_ROUTES } from './demo_tools.ts';
 import { type DemoAction, describeAction, isLiveAction, runAction } from './actions.ts';
+import { ConversationJournal } from './journal.ts';
+import type { BrowserContext, Page } from 'playwright-core';
+
+/**
+ * Keeps Chrome's password manager and its «Cambia tu contraseña» leak bubble out of the demo profile. The demo
+ * passwords are strong, but the profile had saved the old demo one; disabling the service and deleting the saved
+ * logins avoids a browser dialog covering the portal on stage.
+ */
+function disableChromePasswordManager(profile: string): void {
+  const defaultDir = path.join(profile, 'Default');
+  try {
+    mkdirSync(defaultDir, { recursive: true });
+  } catch {
+    // best effort: the profile is recreated by Chrome if it is missing
+  }
+  const prefsPath = path.join(defaultDir, 'Preferences');
+  let prefs: Record<string, unknown> = {};
+  try {
+    prefs = JSON.parse(readFileSync(prefsPath, 'utf8')) as Record<string, unknown>;
+  } catch {
+    prefs = {};
+  }
+  prefs.credentials_enable_service = false;
+  prefs.password_manager_leak_detection = false;
+  const profilePrefs = prefs.profile && typeof prefs.profile === 'object' ? (prefs.profile as Record<string, unknown>) : {};
+  profilePrefs.password_manager_enabled = false;
+  profilePrefs.password_manager_leak_detection = false;
+  profilePrefs.background_password_check = false;
+  prefs.profile = profilePrefs;
+  try {
+    writeFileSync(prefsPath, JSON.stringify(prefs));
+  } catch {
+    // Chrome still starts; this only suppresses an optional browser bubble
+  }
+  for (const file of ['Login Data', 'Login Data For Account', 'Login Data For Account-journal', 'Login Data-journal']) {
+    try {
+      rmSync(path.join(defaultDir, file), { force: true });
+    } catch {
+      // profile files may be locked by a still-closing Chrome; a later restart cleans them
+    }
+  }
+}
 
 /** Verified catalog routes (crawled) plus the Stage 2 module routes. */
 function loadAllowedRoutes(): Set<string> {
@@ -194,25 +237,46 @@ async function main(): Promise<void> {
   const port = Number(process.env.DEMO_MIRROR_PORT || 7879);
   const orchestrator = (process.env.ORCHESTRATOR_URL || 'http://127.0.0.1:7878').replace(/\/+$/, '');
   let viewport = parseViewport(process.env.DEMO_MIRROR_VIEWPORT);
-  const headed = process.argv.includes('--headed');
+  const headless = process.env.DEMO_CHROME_HEADLESS === '1' || process.argv.includes('--headless');
+  const chromeExecutable = process.env.DEMO_CHROME_EXECUTABLE || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  const useChrome = !headless && existsSync(chromeExecutable);
+  const windowPosition = (process.env.DEMO_CHROME_POSITION || '72,96').trim();
+  const windowSize = (process.env.DEMO_CHROME_SIZE || '1366,860').trim();
+  // App mode hides the tab/address bar (clean window for the show). DEMO_CHROME_APP=0 opens a normal Chrome window.
+  const chromeAppMode = process.env.DEMO_CHROME_APP !== '0';
+  const [windowWidth, windowHeight] = windowSize.split(',').map((part) => Number(part.trim()));
+  if (Number.isFinite(windowWidth) && Number.isFinite(windowHeight)) {
+    viewport = clampViewport(windowWidth, windowHeight) ?? viewport;
+  }
+  const headed = !headless;
+  let browserKind: 'chrome' | 'chromium' = useChrome ? 'chrome' : 'chromium';
   const user = process.env.DEMO_ACCOUNT_USER || '';
   const pass = process.env.DEMO_ACCOUNT_PASS || '';
   const autoLogin = Boolean(user && pass);
 
   const hub = new FrameHub();
+  // Local observability: tail the orchestrator's NDJSON journal into SQLite and serve it to the monitor page.
+  const journal = new ConversationJournal({
+    jsonlPath: process.env.VALENTINA_CONVERSATIONS_PATH || path.join(root, '.valentina', 'conversations.jsonl'),
+    dbPath: process.env.VALENTINA_CONVERSATIONS_DB || path.join(root, '.valentina', 'conversations.db'),
+  });
+  journal.start();
+  log(`journal: ${journal.dbPath}`);
   // Changes on every start: a studio page whose stream belongs to an older mirror reconnects (a restart ends the
   // MJPEG response without an `error` event on the <img>, which would otherwise stay blank).
   const boot = `${process.pid}-${Date.now()}`;
   let status: MirrorStatus = 'starting';
   let lastError = '';
   let route = DEFAULT_ROUTE;
+  // Filled once Chrome exists. Declared before the HTTP server so a focus request that arrives while the browser is
+  // still starting answers cleanly instead of hitting an uninitialized binding.
+  let page = undefined as unknown as Page;
 
   // --- HTTP (loopback only)
-  // Filled once the browser exists: re-sizes the page and restarts the screencast at the new size.
-  let applyViewport: (width: number, height: number) => Promise<void> = async () => {};
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1');
-    // The studio tells the mirror how big its pane is so the portal fills it (full layout, no letterbox bars).
+    // The demo is a real Chrome window now: its size belongs to Chrome and the operator, never to a studio pane.
+    // Older studio builds may still announce their pane size; acknowledge it without touching the window.
     if (url.pathname === '/viewport') {
       const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
       if (req.method === 'OPTIONS') {
@@ -220,14 +284,72 @@ async function main(): Promise<void> {
         return res.end();
       }
       if (req.method === 'POST') {
-        const wanted = clampViewport(Number(url.searchParams.get('width')), Number(url.searchParams.get('height')));
-        if (!wanted) {
-          res.writeHead(400, { 'Content-Type': 'text/plain', ...cors });
-          return res.end('width and height required');
-        }
         res.writeHead(202, { 'Content-Type': 'application/json', ...cors });
-        res.end(JSON.stringify(wanted));
-        applyViewport(wanted.width, wanted.height).catch((error) => log(`viewport change failed: ${error}`));
+        res.end(JSON.stringify({ ignored: true }));
+        return;
+      }
+    }
+    if (url.pathname.startsWith('/journal/')) {
+      const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, OPTIONS' };
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, cors);
+        return res.end();
+      }
+      try {
+        if (url.pathname === '/journal/stats') {
+          res.writeHead(200, { 'Content-Type': 'application/json', ...cors, 'Cache-Control': 'no-store' });
+          return res.end(
+            JSON.stringify({ ...journal.stats(), jsonlPath: journal.jsonlPath, dbPath: journal.dbPath }),
+          );
+        }
+        if (url.pathname === '/journal/events') {
+          const limit = Number(url.searchParams.get('limit') || 200);
+          const offset = Number(url.searchParams.get('offset') || 0);
+          const kind = url.searchParams.get('kind') || '';
+          const errors = url.searchParams.get('errors') === '1';
+          const q = url.searchParams.get('q') || '';
+          const page = journal.events({ limit, offset, kind, errors, q });
+          res.writeHead(200, { 'Content-Type': 'application/json', ...cors, 'Cache-Control': 'no-store' });
+          return res.end(JSON.stringify(page));
+        }
+        if (url.pathname === '/journal/export') {
+          const lines = journal.exportLines();
+          res.writeHead(200, {
+            'Content-Type': 'application/x-ndjson; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="valentina-conversations.jsonl"',
+            ...cors,
+            'Cache-Control': 'no-store',
+          });
+          return res.end(lines);
+        }
+      } catch (error) {
+        res.writeHead(500, { 'Content-Type': 'application/json', ...cors });
+        return res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+      }
+      res.writeHead(404, { 'Content-Type': 'text/plain', ...cors });
+      return res.end('journal endpoint not found');
+    }
+    if (url.pathname === '/focus') {
+      const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, cors);
+        return res.end();
+      }
+      if (req.method === 'POST') {
+        if (!page) {
+          res.writeHead(503, { 'Content-Type': 'application/json', ...cors });
+          return res.end(JSON.stringify({ ok: false, error: 'el navegador demo todavía se está abriendo' }));
+        }
+        page
+          .bringToFront()
+          .then(() => {
+            res.writeHead(200, { 'Content-Type': 'application/json', ...cors });
+            res.end(JSON.stringify({ ok: true }));
+          })
+          .catch((error) => {
+            res.writeHead(500, { 'Content-Type': 'application/json', ...cors });
+            res.end(JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) }));
+          });
         return;
       }
     }
@@ -243,7 +365,10 @@ async function main(): Promise<void> {
     if (req.method === 'GET' && url.pathname === '/status') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify({
-        status, boot, route, portal: base, login: autoLogin ? 'auto' : 'manual', viewport,
+        status, boot, route, portal: base, login: autoLogin ? 'auto' : 'manual',
+        browser: browserKind, headed,
+        window: { position: windowPosition, size: windowSize },
+        viewport,
         frames: hub.frames, clients: hub.clientCount,
         last_frame_ms_ago: hub.lastFrameAt ? Date.now() - hub.lastFrameAt : null,
         error: lastError || null,
@@ -256,22 +381,72 @@ async function main(): Promise<void> {
     server.once('error', reject);
     server.listen(port, '127.0.0.1', () => resolve());
   });
-  log(`serving http://127.0.0.1:${port}/mirror.mjpeg for ${base} (${viewport.width}x${viewport.height}, ${headed ? 'headed' : 'headless'}, login ${autoLogin ? 'auto' : 'manual'})`);
+  log(`driving ${base} in ${browserKind === 'chrome' ? 'a real Chrome window' : 'a Chromium window'} (${windowSize} at ${windowPosition}, login ${autoLogin ? 'auto' : 'manual'}); status on http://127.0.0.1:${port}/status`);
 
-  // --- browser
+  // --- browser: the demo runs in a real Chrome window, never inside another page or behind a scaled screenshot.
   const { chromium } = await import('playwright-core');
-  const profile = path.join(root, '.valentina', 'demo-browser');
-  const context = await chromium.launchPersistentContext(profile, {
-    // The full Chromium build (new headless mode), not the default headless shell: only the full build has the PDF
-    // viewer, which the POS receipt preview («Venta exitosa» → Imprimir Ticket/A4/A5) embeds.
-    channel: 'chromium',
-    headless: !headed,
-    viewport,
-    deviceScaleFactor: 1,
-    locale: 'es-PE',
-    timezoneId: 'America/Lima',
+  const launch = (kind: 'chrome' | 'chromium') => {
+    const profile = path.join(root, '.valentina', kind === 'chrome' ? 'chrome-demo' : 'demo-browser');
+    if (!headless) disableChromePasswordManager(profile);
+    return chromium.launchPersistentContext(profile, {
+      // The full Chrome build (not the headless shell) keeps the PDF viewer the POS receipt preview embeds.
+      ...(kind === 'chrome' ? { channel: 'chrome' as const } : { channel: 'chromium' as const }),
+      headless,
+      // Headed: leave the viewport alone, the window owns its size. Headless (tests): a fixed emulated viewport.
+      viewport: headless ? viewport : null,
+      ...(headless ? { deviceScaleFactor: 1 } : {}),
+      locale: 'es-PE',
+      timezoneId: 'America/Lima',
+      args: kind === 'chrome' && !headless
+        ? [
+            ...(chromeAppMode ? [`--app=${base}${DEFAULT_ROUTE}`] : []),
+            `--window-position=${windowPosition}`,
+            `--window-size=${windowSize}`,
+            '--no-first-run',
+            '--no-default-browser-check',
+            '--autoplay-policy=no-user-gesture-required',
+            '--disable-save-password-bubble',
+          ]
+        : [],
+    });
+  };
+  let context: BrowserContext;
+  try {
+    context = await launch(browserKind);
+  } catch (error) {
+    if (browserKind === 'chrome') {
+      const reason = error instanceof Error ? error.message.split('\n')[0] : String(error);
+      log(`real Chrome could not start (${reason}); falling back to Chromium`);
+      browserKind = 'chromium';
+      context = await launch('chromium');
+    } else {
+      throw error;
+    }
+  }
+  page = context.pages()[0] ?? (await context.newPage());
+  // Browser-side errors also feed the local journal (de-duplicated for 15 s so a repeating portal warning does not
+  // flood SQLite). They are visible in /monitor under Errores together with the agent's own failures.
+  const recentBrowserErrors = new Map<string, number>();
+  const recordBrowserError = (category: string, message: string): void => {
+    const text = (message || '').slice(0, 1000);
+    if (!text) return;
+    const key = category + ':' + text;
+    const now = Date.now();
+    if ((recentBrowserErrors.get(key) || 0) > now - 15_000) return;
+    recentBrowserErrors.set(key, now);
+    if (recentBrowserErrors.size > 80) recentBrowserErrors.clear();
+    try {
+      journal.record({ kind: 'error', category, message: text, url: page.url() });
+    } catch {
+      // observability must never stop the demo
+    }
+  };
+  page.on('pageerror', (error) => recordBrowserError('browser_page', error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') recordBrowserError('browser_console', message.text());
   });
-  const page = context.pages()[0] ?? (await context.newPage());
+  page.on('crash', () => recordBrowserError('browser_crash', 'la pestaña de Chrome se cerró inesperadamente'));
+  await page.bringToFront().catch(() => {});
   context.on('page', (popup) => {
     if (popup !== page) popup.close().catch(() => {});
   });
@@ -316,7 +491,33 @@ async function main(): Promise<void> {
     }
   }
 
+  // The access demo logs out and signs back in one turn later. If that turn never comes (model failure, interruption),
+  // recover the session instead of leaving the live screen stranded on the login form.
+  let loginRecovery: NodeJS.Timeout | null = null;
+  const clearLoginRecovery = () => {
+    if (loginRecovery) {
+      clearTimeout(loginRecovery);
+      loginRecovery = null;
+    }
+  };
+  const scheduleLoginRecovery = () => {
+    clearLoginRecovery();
+    loginRecovery = setTimeout(async () => {
+      loginRecovery = null;
+      if (!onLoginPage()) return;
+      try {
+        const result = await runAction(page, base, { tool: 'login_demo' });
+        log('access demo auto-recovery: ' + result);
+        await freshFrame();
+      } catch (error) {
+        const reason = error instanceof Error ? error.message.split('\n')[0] : String(error);
+        log('access demo auto-recovery failed: ' + reason);
+      }
+    }, 60_000);
+  };
+
   async function show(target: string): Promise<void> {
+    clearLoginRecovery();
     hub.hold = true;
     try {
       await showPage(target);
@@ -398,6 +599,8 @@ async function main(): Promise<void> {
         try {
           const result = await runAction(page, base, action);
           log(`action ${describeAction(action)}: ${result}`);
+          if (action.tool === 'logout_demo') scheduleLoginRecovery();
+          else if (action.tool === 'login_demo') clearLoginRecovery();
           await reportResult(seq, action.tool, true, result);
         } catch (error) {
           const reason = error instanceof Error ? error.message.split('\n')[0] : String(error);
@@ -424,24 +627,34 @@ async function main(): Promise<void> {
     }
   });
 
-  // --- screencast
+  // --- optional operator preview: the CDP screencast only runs while somebody is actually watching it, so the
+  // normal live setup (companion app + real Chrome window) does not pay for a second encoded video stream.
   const cdp = await context.newCDPSession(page);
   cdp.on('Page.screencastFrame', (frame: { data: string; sessionId: number }) => {
     hub.push(Buffer.from(frame.data, 'base64'));
     cdp.send('Page.screencastFrameAck', { sessionId: frame.sessionId }).catch(() => {});
   });
-  const startScreencast = () => cdp.send('Page.startScreencast', {
-    format: 'jpeg', quality: 72, maxWidth: viewport.width, maxHeight: viewport.height, everyNthFrame: 1,
-  });
-  await startScreencast();
-  applyViewport = async (width, height) => {
-    if (Math.abs(width - viewport.width) < 24 && Math.abs(height - viewport.height) < 24) return;
-    viewport = { width, height };
-    await cdp.send('Page.stopScreencast');
-    await page.setViewportSize(viewport);
-    await startScreencast();
-    log(`viewport ${width}x${height}`);
+  let screencastOn = false;
+  const ensurePreview = async () => {
+    const wanted = hub.clientCount > 0;
+    if (wanted && !screencastOn) {
+      try {
+        await cdp.send('Page.startScreencast', {
+          format: 'jpeg', quality: 70, maxWidth: viewport.width, maxHeight: viewport.height, everyNthFrame: 1,
+        });
+        screencastOn = true;
+      } catch (error) {
+        const reason = error instanceof Error ? error.message.split('\n')[0] : String(error);
+        log(`preview start failed: ${reason}`);
+      }
+    } else if (!wanted && screencastOn) {
+      screencastOn = false;
+      await cdp.send('Page.stopScreencast').catch(() => {});
+    }
   };
+  setInterval(() => {
+    ensurePreview().catch(() => {});
+  }, 1000).unref();
   setInterval(() => hub.broadcast(), HEARTBEAT_MS).unref();
 
   request(route);
@@ -510,6 +723,7 @@ async function main(): Promise<void> {
   const shutdown = async () => {
     log('stopping');
     server.close();
+    journal.close();
     await context.close().catch(() => {});
     process.exit(0);
   };

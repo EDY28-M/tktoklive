@@ -15,11 +15,12 @@ class Socket extends EventTarget {
   feed(message) { this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) })); }
 }
 
-function fixture() {
+function fixture(overrides = {}) {
   const socket = new Socket();
   const subtitles = [];
   const states = [];
   const calls = [];
+  const urls = [];
   let complete;
   const stage = {
     playTurn(clip) {
@@ -31,15 +32,16 @@ function fixture() {
   const source = new VTuberSource({
     stage,
     openSocket(url) {
-      assert.equal(url, 'ws://127.0.0.1:12393/client-ws');
+      urls.push(url);
       return socket;
     },
     onState: (state) => states.push(state),
     onSubtitle: (text) => subtitles.push(text),
+    ...overrides,
   });
   source.connect();
   socket.feed({ type: 'set-model-and-conf', model_info: { emotionMap: { joy: 0, surprise: 'shock.exp3.json' } } });
-  return { source, socket, subtitles, states, calls, finish: (outcome = 'ended') => complete(outcome) };
+  return { source, socket, subtitles, states, calls, urls, finish: (outcome = 'ended') => complete(outcome) };
 }
 
 function feedClip(socket, text, expression) {
@@ -176,4 +178,58 @@ test('normalizes invalid RMS values and maintains ordered timestamps', () => {
   assert.deepEqual(frames.map(({ t }) => t), [0, 20, 40, 60]);
   assert.deepEqual(frames.slice(0, 3).map(({ w }) => w.jawOpen), [0, 0, 0]);
   assert.ok(frames[3].w.jawOpen <= 0.56 && frames[3].w.jawOpen > 0);
+});
+
+test('uses the endpoint the orchestrator discovered and surfaces the ASR transcription', () => {
+  const heard = [];
+  const f = fixture({
+    backendUrl: 'ws://127.0.0.1:12400/client-ws',
+    onTranscription: (text) => heard.push(text),
+  });
+  assert.deepEqual(f.urls, ['ws://127.0.0.1:12400/client-ws']);
+  f.socket.feed({ type: 'user-input-transcription', text: '  ¿cuánto cuesta?  ' });
+  assert.deepEqual(heard, ['¿cuánto cuesta?']);
+  // Messages this stage does not render (full text, forced message) are ignored without breaking the session.
+  f.socket.feed({ type: 'full-text', text: 'Thinking...' });
+  f.socket.feed({ type: 'force-new-message' });
+  assert.equal(f.source.ready, true);
+  assert.equal(f.source.busy, false);
+});
+
+test('reconnects after an unexpected drop and stops retrying on an explicit disconnect', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sockets = [];
+  const states = [];
+  const source = new VTuberSource({
+    stage: { playTurn: async () => 'ended', stopTurn() {} },
+    openSocket() {
+      const socket = new Socket();
+      sockets.push(socket);
+      return socket;
+    },
+    onState: (state) => states.push(state),
+  });
+  source.connect();
+  assert.deepEqual(states, ['connecting']);
+  assert.equal(sockets.length, 1);
+
+  sockets[0].readyState = 3;
+  sockets[0].dispatchEvent(new Event('close'));
+  assert.equal(states.at(-1), 'reconnecting');
+  assert.equal(source.ready, false);
+
+  t.mock.timers.tick(1_000);
+  assert.equal(sockets.length, 2);
+  assert.equal(states.at(-1), 'connecting');
+  sockets[1].feed({ type: 'set-model-and-conf', model_info: {} });
+  assert.equal(source.ready, true);
+  assert.equal(states.at(-1), 'ready');
+
+  sockets[1].readyState = 3;
+  sockets[1].dispatchEvent(new Event('close'));
+  assert.equal(states.at(-1), 'reconnecting');
+  source.disconnect();
+  t.mock.timers.tick(60_000);
+  assert.equal(sockets.length, 2);
+  assert.equal(states.at(-1), 'disconnected');
 });
